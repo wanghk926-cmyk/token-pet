@@ -190,7 +190,8 @@ namespace TokenPetApp
         // Edge cling & hover peek / wave
         private bool _hoveringPet;
         private double _edgePeek; // 0 = clinging half-hidden, 1 = popped out
-        private double _hoverWave; // 0..1 smooth hand-wave blend on hover
+        private double _hoverWave;
+        private double _openOriginX, _openOriginY; // 0..1 smooth hand-wave blend on hover
 
         // Autonomous idle behaviors (9 decoupled actions, calm 18-34s cadence)
         private string _idleActName = "none";
@@ -450,16 +451,14 @@ namespace TokenPetApp
             }
             else
             {
-                _winW = Math.Min(wa.Width - 12, Math.Max(780, S + 640));
-                _winH = Math.Min(wa.Height - 12, Math.Max(640, S + 500));
-                bool nearTop = _state.AnchorY < wa.Top + 360;
-                bool nearLeft = _state.AnchorX < wa.Left + 340;
-                bool nearRight = _state.AnchorX > wa.Right - 340;
-
-                double minTopY = Math.Max(124, S * 0.80);
+                _winW = Math.Min(wa.Width - 12, Math.Max(820, S + 680));
+                _winH = Math.Min(wa.Height - 12, Math.Max(420, S + 270));
+                double minTopY = Math.Max(215, S * 1.30);
                 double minBotMargin = Math.Max(108, S * 0.72);
-                _petCenterX = nearLeft ? 190 : (nearRight ? _winW - 190 : _winW * 0.5);
-                _petCenterY = nearTop ? minTopY : _winH - minBotMargin;
+                double minSideX = Math.Min(_winW * 0.5, 310);
+
+                _petCenterX = _winW * 0.5;
+                _petCenterY = Math.Min(_winH - minBotMargin, Math.Max(minTopY, _winH * 0.54));
             }
 
             Width = _winW;
@@ -475,12 +474,20 @@ namespace TokenPetApp
             double newTop = _state.AnchorY - _petCenterY;
             if (expanded)
             {
-                double minTopY = Math.Max(124, S * 0.80);
+                double minTopY = Math.Max(215, S * 1.30);
                 double minBotMargin = Math.Max(108, S * 0.72);
+                double minSideX = Math.Min(_winW * 0.5, 310);
                 newLeft = Clamp(newLeft, wa.Left + 4, wa.Right - _winW - 4);
                 newTop = Clamp(newTop, wa.Top + 4, wa.Bottom - _winH - 4);
-                _petCenterX = Clamp(_state.AnchorX - newLeft, 95, _winW - 95);
+                _openOriginX = Clamp(_state.AnchorX - newLeft, 24, _winW - 24);
+                _openOriginY = Clamp(_state.AnchorY - newTop, 24, _winH - 24);
+                _petCenterX = Clamp(_state.AnchorX - newLeft, minSideX, _winW - minSideX);
                 _petCenterY = Clamp(_state.AnchorY - newTop, minTopY, _winH - minBotMargin);
+            }
+            else
+            {
+                _openOriginX = _petCenterX;
+                _openOriginY = _petCenterY;
             }
             Left = newLeft;
             Top = newTop;
@@ -762,31 +769,31 @@ namespace TokenPetApp
             var planets = CurrentPlanets();
             if (planets == null || planets.Count == 0) return res;
 
-            bool openDown = _petCenterY < _winH * 0.42;
-            double radius = Math.Max(136, _state.PetSize * 1.06);
+            // Always bloom upward out of the opened head!
+            double radius = Math.Max(124, _state.PetSize * 0.94);
             int n = Math.Min(planets.Count, 5);
-            double cardRowY = openDown ? Math.Min(_winH - 135, _petCenterY + 250) : Math.Max(136, _petCenterY - 250);
+            double flankOffset = Math.Max(264, radius + 132);
 
             for (int i = 0; i < n; i++)
             {
                 var p = planets[i] as Dictionary<string, object>;
                 if (p == null) continue;
                 double spread = n == 1 ? 0 : ((double)i / (n - 1) - 0.5);
-                double ang = openDown
-                    ? (Math.PI * 0.5 - spread * Math.Min(1.50, 0.78 * n))
-                    : (-Math.PI * 0.5 + spread * Math.Min(1.50, 0.78 * n));
+                double ang = -Math.PI * 0.5 + spread * Math.Min(1.45, 0.72 * n);
                 double px = Clamp(_petCenterX + Math.Cos(ang) * radius, 44, _winW - 44);
-                double py = Clamp(_petCenterY + Math.Sin(ang) * (radius * 0.76), 44, _winH - 44);
+                double py = Clamp(_petCenterY + Math.Sin(ang) * (radius * 0.84), 44, _winH - 44);
 
                 double cx;
                 if (n == 2)
-                    cx = i == 0 ? Math.Max(136, _winW * 0.27) : Math.Min(_winW - 136, _winW * 0.73);
+                    cx = i == 0
+                        ? Clamp(_petCenterX - flankOffset, 134, _winW - 134)
+                        : Clamp(_petCenterX + flankOffset, 134, _winW - 134);
                 else
                 {
                     double side = spread < 0 ? -1 : (spread > 0 ? 1 : (_petCenterX > _winW * 0.5 ? -1 : 1));
                     cx = Clamp(px + side * 144, 134, _winW - 134);
                 }
-                res.Add(Tuple.Create(p, px, py, cx, cardRowY));
+                res.Add(Tuple.Create(p, px, py, cx, py));
             }
             return res;
         }
@@ -797,11 +804,8 @@ namespace TokenPetApp
             var pts = ComputeGalaxyPoints();
             if (pts.Count == 0) return;
 
-            bool openDown = _petCenterY < _winH * 0.42;
             var built = new List<Tuple<Border, double, double>>();
             double maxCh = 0;
-            double maxPy = double.MinValue;
-            double minPy = double.MaxValue;
 
             foreach (var item in pts)
             {
@@ -809,15 +813,11 @@ namespace TokenPetApp
                 card.Measure(new Size(248, 460));
                 double ch = card.DesiredSize.Height;
                 if (ch > maxCh) maxCh = ch;
-                if (item.Item3 > maxPy) maxPy = item.Item3;
-                if (item.Item3 < minPy) minPy = item.Item3;
                 built.Add(Tuple.Create(card, item.Item4, ch));
             }
 
-            // Keep all cards top-aligned and strictly clear of planet halos!
-            double rowTop = openDown
-                ? Clamp(maxPy + 38, 12, Math.Max(12, _winH - maxCh - 12))
-                : Clamp(minPy - 38 - maxCh, 12, Math.Max(12, _winH - maxCh - 12));
+            // Flank cards cleanly left & right of the upward-blooming brain galaxy, top-aligned
+            double rowTop = Clamp(_petCenterY - 172, 14, Math.Max(14, _winH - maxCh - 14));
 
             foreach (var b in built)
             {
@@ -1119,15 +1119,25 @@ namespace TokenPetApp
             double stage3 = Clamp((op - 0.36) / 0.34, 0, 1);
             double partEase = EaseOutBack(stage2);
 
-            // Compute visual center shift when peeking out from docked screen edge
+            // Compute visual center shift when peeking out from docked screen edge or gliding down slightly to open
             double peekShiftX = 0, peekShiftY = 0;
             double clingAmt = _state.DockEdge == "none" ? 0 : (1.0 - (_isOpen ? 1.0 : _edgePeek * 0.72));
             if (!_isOpen && _state.DockEdge == "left") peekShiftX = _edgePeek * S * 0.34;
             else if (!_isOpen && _state.DockEdge == "right") peekShiftX = -_edgePeek * S * 0.34;
             else if (!_isOpen && _state.DockEdge == "top") peekShiftY = _edgePeek * S * 0.34;
 
-            double drawCx = _petCenterX + peekShiftX;
-            double drawCy = _petCenterY + peekShiftY;
+            double drawCx, drawCy;
+            if (op > 0.001)
+            {
+                double openMove = EaseOutCubic(op);
+                drawCx = Lerp(_openOriginX, _petCenterX, openMove);
+                drawCy = Lerp(_openOriginY, _petCenterY, openMove);
+            }
+            else
+            {
+                drawCx = _petCenterX + peekShiftX;
+                drawCy = _petCenterY + peekShiftY;
+            }
             UpdatePetHitRect(drawCx, drawCy);
 
             // Compute autonomous idle action offsets (with rich articulated hand choreography!)
@@ -1298,14 +1308,13 @@ namespace TokenPetApp
 
             using (var dc = _petVisual.RenderOpen())
             {
-                // 1. Micro-Galaxy orbits & planets (Stage 3+)
+                // 1. Micro-Galaxy orbits & planets (Stage 3+ — always bloom upward from the opened brain!)
                 if (stage3 > 0.01)
                 {
                     var pts = ComputeGalaxyPoints();
-                    bool openDown = _petCenterY < _winH * 0.42;
-                    double dirY = openDown ? 1.0 : -1.0;
+                    double dirY = -1.0;
                     double coreX = drawCx;
-                    double coreY = Lerp(drawCy - S * 0.14, drawCy + dirY * (S * 0.62), EaseOutCubic(stage3));
+                    double coreY = Lerp(drawCy - S * 0.14, drawCy - S * 0.60, EaseOutCubic(stage3));
                     double gAlpha = EaseOutCubic(stage3);
 
                     for (int i = 0; i < pts.Count; i++)

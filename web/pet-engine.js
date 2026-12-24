@@ -501,7 +501,20 @@ function effectivePetCenter() {
   } else if (app.dockEdge === 'right') {
     x = lerp(rect.width - S * 0.22, rect.width - S * 0.62, peekOut);
   } else if (app.dockEdge === 'top') {
-    y = lerp(S * 0.22, Math.max(S * 0.72, 108), peekOut);
+    y = lerp(S * 0.22, S * 0.62, peekOut);
+  }
+  // When opening near top/left/right, glide down/inward just enough so the brain always blooms upward!
+  if (app.openProgress > 0.001) {
+    const moveEase = easeOutCubic(app.openProgress);
+    const isMobile = rect.width < 680;
+    const minOpenY = isMobile ? Math.max(S * 0.85, rect.height - S * 0.68) : Math.max(S * 1.45, 224);
+    const targetY = Math.max(y, Math.min(minOpenY, rect.height - S * 0.58));
+    y = lerp(y, targetY, moveEase);
+    if (!isMobile) {
+      const minOpenX = Math.min(rect.width * 0.5, 340);
+      const targetX = clamp(x, minOpenX, rect.width - minOpenX);
+      x = lerp(x, targetX, moveEase);
+    }
   }
   return { x, y };
 }
@@ -510,38 +523,51 @@ function computeGalaxyGeometry() {
   const rect = stage.getBoundingClientRect();
   const planets = currentPlanets();
   const count = Math.max(1, planets.length);
-  const center = effectivePetCenter();
-  const nearTop = center.y < Math.min(240, rect.height * 0.42);
-  const dirY = nearTop ? 1 : -1;
-  const radius = Math.min(Math.max(app.petSize * 1.06, 132), Math.min(rect.width * 0.34, 210));
-  const coreX = center.x;
-  const coreY = center.y + dirY * (app.petSize * 0.62);
-
+  const S = app.petSize;
   const isMobile = rect.width < 680;
+
+  // Target settled center when fully opened (always blooms upward out of the head)
+  let baseCenterX = app.petX;
+  let baseCenterY = app.petY;
+  if (app.dockEdge === 'left') baseCenterX = S * 0.62;
+  else if (app.dockEdge === 'right') baseCenterX = rect.width - S * 0.62;
+  else if (app.dockEdge === 'top') baseCenterY = S * 0.62;
+
+  const minOpenY = isMobile ? Math.max(S * 0.85, rect.height - S * 0.68) : Math.max(S * 1.45, 224);
+  const centerY = Math.max(baseCenterY, Math.min(minOpenY, rect.height - S * 0.58));
+  const minOpenX = Math.min(rect.width * 0.5, 340);
+  const centerX = isMobile ? baseCenterX : clamp(baseCenterX, minOpenX, rect.width - minOpenX);
+
+  const dirY = -1;
+  const radius = Math.min(Math.max(S * 0.96, 124), Math.min(rect.width * 0.30, 195));
+  const coreX = centerX;
+  const coreY = centerY - S * 0.60;
+  const flankOffset = Math.max(264, radius + 132);
+
   const items = planets.map((p, idx) => {
     const spread = count === 1 ? 0 : (idx / (count - 1) - 0.5);
-    const angle = dirY < 0
-      ? (-Math.PI / 2 + spread * Math.min(1.55, 0.72 * count))
-      : (Math.PI / 2 - spread * Math.min(1.55, 0.72 * count));
-    const px = clamp(center.x + Math.cos(angle) * radius, 44, rect.width - 44);
-    const py = clamp(center.y + Math.sin(angle) * (radius * 0.80), 46, rect.height - 46);
+    const angle = -Math.PI / 2 + spread * Math.min(1.45, 0.72 * count);
+    const px = clamp(centerX + Math.cos(angle) * radius, 44, rect.width - 44);
+    const py = clamp(centerY + Math.sin(angle) * (radius * 0.84), 46, rect.height - 46);
 
     let cx, cy;
     if (isMobile) {
       cx = rect.width * 0.5;
       cy = 120;
-    } else if (dirY > 0 && count === 2) {
-      cx = idx === 0 ? Math.max(146, rect.width * 0.30) : Math.min(rect.width - 146, rect.width * 0.70);
-      cy = py + 150;
+    } else if (count === 2) {
+      cx = idx === 0
+        ? clamp(centerX - flankOffset, 136, rect.width - 136)
+        : clamp(centerX + flankOffset, 136, rect.width - 136);
+      cy = centerY - 172;
     } else {
-      const side = spread < 0 ? -1 : (spread > 0 ? 1 : (center.x > rect.width * 0.5 ? -1 : 1));
+      const side = spread < 0 ? -1 : (spread > 0 ? 1 : (centerX > rect.width * 0.5 ? -1 : 1));
       cx = clamp(px + side * 158, 138, rect.width - 138);
-      cy = clamp(py + dirY * 14, 136, rect.height - 136);
+      cy = centerY - 172;
     }
     return { planet: p, px, py, cx, cy, angle };
   });
 
-  return { coreX, coreY, dirY, isMobile, items };
+  return { coreX, coreY, dirY, isMobile, centerX, centerY, items };
 }
 
 function barColor(pct) {
@@ -683,7 +709,7 @@ function positionGalaxyCards() {
 
   const heights = cards.map((c) => c.offsetHeight || 220);
   const maxCh = Math.max(...heights, 180);
-  const maxPy = Math.max(...geo.items.map((it) => it.py));
+  const rowTop = clamp(geo.centerY - 172, 14, Math.max(14, rect.height - maxCh - 14));
 
   geo.items.forEach((item, idx) => {
     const card = cards[idx];
@@ -691,14 +717,7 @@ function positionGalaxyCards() {
     const cw = card.offsetWidth || 248;
     const ch = heights[idx];
     const left = clamp(item.cx, cw * 0.5 + 12, Math.max(cw * 0.5 + 12, rect.width - cw * 0.5 - 12));
-    let top;
-    if (geo.dirY > 0) {
-      // Opening downward from near top: top-align all cards cleanly below planet halos!
-      const rowTop = clamp(maxPy + 38, 12, Math.max(12, rect.height - maxCh - 12));
-      top = rowTop + ch * 0.5;
-    } else {
-      top = clamp(item.cy, ch * 0.5 + 12, Math.max(ch * 0.5 + 12, rect.height - ch * 0.5 - 12));
-    }
+    const top = clamp(rowTop + ch * 0.5, ch * 0.5 + 12, Math.max(ch * 0.5 + 12, rect.height - ch * 0.5 - 12));
     card.style.left = `${left}px`;
     card.style.top = `${top}px`;
   });
