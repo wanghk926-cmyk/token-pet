@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>墨团 Token Pet · 桌面萌宠交互预览</title>
+  <link rel="stylesheet" href="/pet.css" />
+</head>
+<body>
+  <div class="pet-studio">
+    <header class="studio-bar">
+      <div class="bar-left">
+        <a class="back-link" href="/" aria-label="返回配额控制台">← 控制台</a>
+        <h1 class="studio-title">墨团 Token Pet</h1>
+        <button id="petInfoBtn" class="info-dot-btn" type="button" aria-label="交互说明">i</button>
+        <span id="petMoodBadge" class="mood-pill">同步中</span>
+      </div>
+      <div class="bar-right">
+        <button id="petRevealBtn" class="bar-btn" type="button" title="显示/隐藏完整邮箱">🙈</button>
+        <button id="petThemeBtn" class="bar-btn" type="button" title="切换深浅桌面底色">☀</button>
+        <button id="petActionBtn" class="bar-btn" type="button" title="随机表演桌面动作">🎲 动作</button>
+        <button id="petResetTipBtn" class="bar-btn" type="button" title="预览头顶重置提示气泡">🔔 重置提醒</button>
+        <button id="petRechargeBtn" class="bar-btn" type="button" title="播放吞星复活">✦ 充能</button>
+        <button id="petRefreshBtn" class="bar-btn bar-btn-primary" type="button">↻ 刷新</button>
+      </div>
+
+      <div id="petInfoPop" class="pet-info-pop hidden" role="dialog" aria-label="墨团交互指南">
+        <div class="pop-head">
+          <strong>墨团交互与联动规则</strong>
+          <button id="petInfoClose" class="pop-close" type="button">✕</button>
+        </div>
+        <ul>
+          <li><strong>单击墨团</strong>：触发 800ms「脑洞大开」四阶段动画，展开微型 AI 星系与各平台磨砂卡片；再次点击或点空白处收起。</li>
+          <li><strong>抚摸头顶</strong>：鼠标在头顶左右轻抚，墨团会眯眼开心并冒出小爱心。</li>
+          <li><strong>情绪联动</strong>：默认按当前活跃平台的最低有效窗口决定 6 档表情，不跨平台平均；未同步时呈「疑惑」状态而非 0%。</li>
+          <li><strong>屏幕扒边偷看</strong>：把墨团拖到左、右或上边缘松手，它会用小手扒住屏幕边缘露出半个脑袋偷看；悬停探头、单击展开，拖离边缘即恢复自由漂浮。</li>
+          <li><strong>重置到期头顶提醒</strong>：当任意账号的 5h 或 7d 配额到达重置点时，墨团头顶会浮出柔和发光的微型提示气泡（同一次重置仅提醒一次），点击气泡可直接展开查看。</li>
+          <li><strong>独立双重置时间</strong>：每张卡片分别列出 5h 滚动窗口与 7d 周额度的独立重置倒计时，一目了然。</li>
+        </ul>
+      </div>
+    </header>
+
+    <!-- Collapsible State & Focus Bar -->
+    <div id="petControlBar" class="control-strip">
+      <div class="control-scroll">
+        <span class="strip-label">状态预览</span>
+        <div class="pill-group" id="moodPills">
+          <button class="pill active" data-mood="live" type="button">实时数据</button>
+          <button class="pill" data-mood="energetic" type="button">100% 充沛</button>
+          <button class="pill" data-mood="good" type="button">65% 良好</button>
+          <button class="pill" data-mood="tired" type="button">40% 疲惫</button>
+          <button class="pill" data-mood="low" type="button">20% 不足</button>
+          <button class="pill" data-mood="weak" type="button">5% 虚弱</button>
+          <button class="pill" data-mood="depleted" type="button">0% 耗尽</button>
+          <button class="pill" data-mood="confused" type="button">疑惑</button>
+        </div>
+        <span class="strip-divider"></span>
+        <span class="strip-label">关注平台</span>
+        <select id="focusSelect" class="mini-select" aria-label="重点关注平台">
+          <option value="auto">自动识别</option>
+          <option value="codex">Codex</option>
+          <option value="antigravity">Antigravity</option>
+          <option value="lowest">最低额度优先</option>
+        </select>
+        <span class="strip-divider"></span>
+        <label class="size-ctrl">
+          <span>尺寸</span>
+          <input id="sizeRange" type="range" min="96" max="200" step="8" value="148" />
+          <span id="sizeVal" class="tabular-nums">148px</span>
+        </label>
+      </div>
+      <button id="stripCollapseBtn" class="collapse-btn" type="button">收起</button>
+    </div>
+    <button id="stripRestoreBtn" class="restore-fab hidden" type="button">控制条</button>
+
+    <!-- Interactive Desktop Stage -->
+    <main id="desktopStage" class="desktop-stage">
+      <div class="stage-stars" aria-hidden="true"></div>
+
+      <!-- Subtle background code editor mockup for scale reference -->
+      <div class="bg-code-hint" aria-hidden="true">
+        <div class="code-dots"><span></span><span></span><span></span></div>
+        <div class="code-lines">
+          <div style="width:62%"></div>
+          <div style="width:84%"></div>
+          <div style="width:48%"></div>
+          <div style="width:76%"></div>
+          <div style="width:55%"></div>
+        </div>
+      </div>
+
+      <!-- Galaxy Cards Layer (animated smoothly beside orbiting planets) -->
+      <div id="galaxyCardsLayer" class="galaxy-cards-layer" aria-live="polite"></div>
+
+      <!-- Full-Stage High-DPI 60FPS Layered Canvas -->
+      <canvas id="petCanvas" class="pet-canvas" aria-label="墨团 Token Pet 交互画布"></canvas>
+
+      <!-- Apple-style Frosted Glass Right-Click Menu -->
+      <div id="appleCtxMenu" class="apple-popover hidden" role="menu" aria-label="墨团快捷设置"></div>
+
+      <div id="stageHint" class="stage-hint">单击打开脑袋 · 右键打开 Apple 风快捷面板 · 拖到左/右/上边缘扒边偷看</div>
+    </main>
+  </div>
+
+  <div id="petToast" class="pet-toast hidden" role="status"></div>
+  <script src="/pet-engine.js"></script>
+</body>
+</html>

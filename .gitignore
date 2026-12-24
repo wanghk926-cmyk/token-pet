@@ -1,0 +1,24 @@
+# 本机私有数据：账号、邮箱、CODEX_HOME 路径、配额缓存、窗口位置
+data/
+
+# 编译产物：请用 build-pet.cmd 从源码生成
+*.exe
+
+# 本机工具（如 agy CLI）
+tools/
+
+# 一次性素材处理脚本（仅保留图标生成脚本）
+scripts/*
+!scripts/build-icon.cs
+
+# 旧版数据看板（已被 TokenPet 取代）
+native/QuotaWidget.cs
+build-widget.cmd
+
+# 系统与编辑器文件
+node_modules/
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/

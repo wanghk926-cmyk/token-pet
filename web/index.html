@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>AI 配额悬浮看板 · Codex & Antigravity</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand-mark" aria-hidden="true">
+          <span class="dot dot-codex"></span>
+          <span class="dot dot-agy"></span>
+        </div>
+        <div class="brand-title-wrap">
+          <h1 class="brand-title">AI 配额悬浮看板</h1>
+          <button id="infoBtn" class="icon-btn info-trigger" type="button" aria-label="数据来源与规则说明" aria-expanded="false" aria-controls="infoPopover">i</button>
+        </div>
+        <span id="liveBadge" class="status-pill status-ok">实时同步</span>
+      </div>
+
+      <div class="topbar-actions">
+        <a href="/pet.html" class="btn btn-secondary" style="text-decoration:none" title="打开墨团 Token Pet 互动预览">
+          <span>🐾</span>
+          <span class="btn-text-desktop">墨团桌宠</span>
+        </a>
+        <button id="revealToggleBtn" class="btn btn-ghost" type="button" aria-label="显示或隐藏完整账号信息" aria-pressed="false" title="显示/隐藏完整邮箱">
+          <span id="revealIcon">🙈</span>
+          <span class="btn-text-desktop" id="revealText">显示明文</span>
+        </button>
+        <button id="themeToggleBtn" class="btn btn-ghost" type="button" aria-label="切换深浅主题">
+          <span id="themeIcon">☀</span>
+          <span class="btn-text-desktop">浅色</span>
+        </button>
+        <button id="refreshBtn" class="btn btn-secondary" type="button">
+          <span>↻</span>
+          <span class="btn-text-desktop">刷新</span>
+        </button>
+        <button id="addAccountBtn" class="btn btn-primary" type="button">
+          <span>＋</span>
+          <span>添加账号</span>
+        </button>
+      </div>
+
+      <!-- Info Popover (Rule 8: 收纳规则说明到 i 浮层) -->
+      <div id="infoPopover" class="info-popover hidden" role="dialog" aria-label="采集规则说明">
+        <div class="popover-head">
+          <strong>采集机制与边界</strong>
+          <button id="infoCloseBtn" class="icon-btn-sm" type="button" aria-label="关闭说明">✕</button>
+        </div>
+        <ul class="popover-list">
+          <li><strong>Codex</strong>：读取各账号 <code>CODEX_HOME/sessions/*.jsonl</code> 的本地 <code>rate_limits</code> 与 Token 消耗事件，不读取 <code>auth.json</code> 凭据。</li>
+          <li><strong>Antigravity</strong>：本机装有 <code>agy</code> CLI 时自动调用 <code>agy usage --json</code>；未安装或多账号切换时支持快速录入配额快照并自动倒计时重置。</li>
+          <li><strong>窗口重置</strong>：当 5h / 7d 重置时间已过期，界面自动标记为“窗口已重置”并恢复可用提示。</li>
+          <li><strong>存储位置</strong>：所有配置仅保存在项目内的 <code>data/</code> 目录，只在本机读写，不上传任何数据。</li>
+        </ul>
+      </div>
+    </header>
+
+    <!-- Collapsible State Switcher Bar (Rule 10: 状态切换工具条支持一键收起) -->
+    <div id="stateBar" class="state-bar">
+      <div class="state-bar-inner">
+        <span class="state-bar-label">视图状态</span>
+        <div class="state-pills" role="tablist" aria-label="界面状态切换">
+          <button class="state-pill active" data-view-state="live" type="button">实时数据</button>
+          <button class="state-pill" data-view-state="unconfigured" type="button">未同步</button>
+          <button class="state-pill" data-view-state="empty" type="button">空列表</button>
+          <button class="state-pill" data-view-state="loading" type="button">加载中</button>
+          <button class="state-pill" data-view-state="error" type="button">连接异常</button>
+        </div>
+      </div>
+      <button id="stateBarToggle" class="state-collapse-btn" type="button" aria-label="收起状态条">收起</button>
+    </div>
+    <button id="stateBarRestore" class="state-restore-fab hidden" type="button">状态视图</button>
+
+    <!-- KPI Row -->
+    <section id="kpiSection" class="kpi-grid" aria-label="配额概览">
+      <article class="kpi-card">
+        <span class="kpi-label">监控账号</span>
+        <strong id="kpiAccountCount" class="kpi-value tabular-nums">--</strong>
+        <span id="kpiAccountSub" class="kpi-sub tabular-nums">Codex 0 · Antigravity 0</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">最低可用配额</span>
+        <strong id="kpiMinQuota" class="kpi-value tabular-nums">--</strong>
+        <span id="kpiAlertSub" class="kpi-sub">无低额预警</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Codex 今日消耗</span>
+        <strong id="kpiTodayTokens" class="kpi-value tabular-nums">--</strong>
+        <span id="kpiWeekTokens" class="kpi-sub tabular-nums">近 7 日 --</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">最近更新</span>
+        <strong id="kpiUpdatedAt" class="kpi-value tabular-nums">--:--</strong>
+        <span id="kpiCliStatus" class="kpi-sub">检测中</span>
+      </article>
+    </section>
+
+    <!-- Main 2-Column Workspace (PC) / Tabbed Single Column (Mobile) -->
+    <main class="main-grid">
+      <!-- Left: Desktop Floating Widget Live Preview -->
+      <section id="paneWidget" class="panel widget-stage-panel" data-mobile-pane="widget">
+        <div class="panel-head">
+          <h2>桌面悬浮窗预览</h2>
+          <div class="widget-controls-inline">
+            <button id="compactToggleBtn" class="chip-btn" type="button">紧凑</button>
+            <button id="pinToggleBtn" class="chip-btn active" type="button">置顶</button>
+          </div>
+        </div>
+
+        <div class="wallpaper-stage">
+          <div id="floatingWidget" class="floating-widget" style="--widget-opacity: 0.92;">
+            <div class="fw-header">
+              <div class="fw-title-group">
+                <span class="fw-dot"></span>
+                <span class="fw-title">AI 配额</span>
+              </div>
+              <div class="fw-actions">
+                <span id="fwTime" class="fw-time tabular-nums">--:--</span>
+                <button id="fwRevealBtn" class="fw-icon-btn" type="button" title="显示/隐藏完整邮箱">👁</button>
+                <button id="fwRefreshBtn" class="fw-icon-btn" type="button" title="立即刷新">↻</button>
+              </div>
+            </div>
+            <div id="fwList" class="fw-list"></div>
+          </div>
+        </div>
+
+        <div class="widget-tune-row">
+          <label class="tune-label" for="opacityRange">透明度</label>
+          <input id="opacityRange" class="range-input" type="range" min="60" max="100" value="92" />
+          <span id="opacityValue" class="tune-val tabular-nums">92%</span>
+        </div>
+      </section>
+
+      <!-- Right: Multi-Account Cards -->
+      <section id="paneAccounts" class="panel accounts-panel" data-mobile-pane="overview">
+        <div class="panel-head">
+          <div class="filter-tabs" role="tablist" aria-label="按平台筛选">
+            <button class="filter-tab active" data-provider-filter="all" type="button">全部</button>
+            <button class="filter-tab" data-provider-filter="codex" type="button">Codex</button>
+            <button class="filter-tab" data-provider-filter="antigravity" type="button">Antigravity</button>
+          </div>
+          <button id="settingsBtn" class="chip-btn" type="button">参数设置</button>
+        </div>
+
+        <div id="accountsContainer" class="accounts-grid"></div>
+      </section>
+    </main>
+
+    <!-- Mobile Settings Pane -->
+    <section id="paneSettingsMobile" class="panel mobile-settings-pane hidden" data-mobile-pane="settings">
+      <div class="panel-head">
+        <h2>本地运行参数</h2>
+      </div>
+      <div id="mobileSettingsHost"></div>
+    </section>
+  </div>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav class="mobile-nav" aria-label="移动端导航">
+    <button class="mobile-nav-btn active" data-mobile-tab="overview" type="button">
+      <span class="nav-ico">◫</span>
+      <span>配额总览</span>
+    </button>
+    <button class="mobile-nav-btn" data-mobile-tab="widget" type="button">
+      <span class="nav-ico">▣</span>
+      <span>悬浮窗</span>
+    </button>
+    <button class="mobile-nav-btn" data-mobile-tab="settings" type="button">
+      <span class="nav-ico">⚙</span>
+      <span>设置</span>
+    </button>
+  </nav>
+
+  <!-- Account Modal (Add / Edit / Sync Snapshot) -->
+  <div id="accountModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="accountModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="accountModalTitle">添加账号</h3>
+        <button id="accountModalClose" class="icon-btn-sm" type="button" aria-label="关闭弹窗">✕</button>
+      </div>
+      <form id="accountForm" class="modal-form">
+        <input type="hidden" id="fieldId" />
+        <div class="form-row">
+          <label for="fieldProvider">所属平台</label>
+          <select id="fieldProvider" class="input">
+            <option value="codex">OpenAI Codex</option>
+            <option value="antigravity">Google Antigravity</option>
+          </select>
+        </div>
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label for="fieldName">账号名称</label>
+            <input id="fieldName" class="input" type="text" required placeholder="例如：工作账号" />
+          </div>
+          <div class="form-row">
+            <label for="fieldPlan">订阅套餐</label>
+            <input id="fieldPlan" class="input" type="text" placeholder="Plus / AI Pro" />
+          </div>
+        </div>
+
+        <div id="codexFields" class="provider-group">
+          <div class="form-row">
+            <label for="fieldCodexHome">CODEX_HOME 目录路径</label>
+            <input id="fieldCodexHome" class="input mono" type="text" placeholder="D:\codex-profiles\work" />
+          </div>
+        </div>
+
+        <div id="agyFields" class="provider-group hidden">
+          <div class="form-row">
+            <label for="fieldAgyMode">数据来源</label>
+            <select id="fieldAgyMode" class="input">
+              <option value="cli">当前登录账号（agy CLI 实时拉取）</option>
+              <option value="snapshot">多账号副号（独立快照 + 自动倒计时）</option>
+            </select>
+          </div>
+          <div class="form-grid-2">
+            <div class="form-row">
+              <label for="fieldRem5h">5h 剩余配额 (%)</label>
+              <input id="fieldRem5h" class="input tabular-nums" type="number" min="0" max="100" placeholder="0 - 100" />
+            </div>
+            <div class="form-row">
+              <label for="fieldReset5h">5h 重置剩余小时</label>
+              <input id="fieldReset5h" class="input tabular-nums" type="number" min="0" max="12" step="0.1" placeholder="如 3.5" />
+            </div>
+          </div>
+          <div class="form-grid-2">
+            <div class="form-row">
+              <label for="fieldRemWeek">7d 剩余配额 (%)</label>
+              <input id="fieldRemWeek" class="input tabular-nums" type="number" min="0" max="100" placeholder="0 - 100" />
+            </div>
+            <div class="form-row">
+              <label for="fieldResetWeek">7d 重置剩余小时</label>
+              <input id="fieldResetWeek" class="input tabular-nums" type="number" min="0" max="168" step="0.5" placeholder="如 72" />
+            </div>
+          </div>
+          <div class="form-grid-2">
+            <div class="form-row">
+              <label for="fieldClaude5h">Claude 5h 剩余 (%)</label>
+              <input id="fieldClaude5h" class="input tabular-nums" type="number" min="0" max="100" placeholder="可选" />
+            </div>
+            <div class="form-row">
+              <label for="fieldClaudeWeek">Claude 7d 剩余 (%)</label>
+              <input id="fieldClaudeWeek" class="input tabular-nums" type="number" min="0" max="100" placeholder="可选" />
+            </div>
+          </div>
+          <div class="form-row">
+            <label for="fieldCredits">AI Credits 余额（可选）</label>
+            <input id="fieldCredits" class="input tabular-nums" type="text" placeholder="如 1000" />
+          </div>
+        </div>
+
+        <div class="modal-foot">
+          <button id="deleteAccountBtn" class="btn btn-danger hidden" type="button">删除账号</button>
+          <div class="modal-foot-right">
+            <button id="accountCancelBtn" class="btn btn-ghost" type="button">取消</button>
+            <button class="btn btn-primary" type="submit">保存</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Global Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="settingsModalTitle">参数设置</h3>
+        <button id="settingsModalClose" class="icon-btn-sm" type="button" aria-label="关闭设置">✕</button>
+      </div>
+      <form id="settingsForm" class="modal-form">
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label for="setRefreshSec">刷新周期（秒）</label>
+            <input id="setRefreshSec" class="input tabular-nums" type="number" min="10" max="600" value="30" />
+          </div>
+          <div class="form-row">
+            <label for="setLowThreshold">低配额预警线 (%)</label>
+            <input id="setLowThreshold" class="input tabular-nums" type="number" min="5" max="80" value="20" />
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="setAgyPath">agy CLI 路径（可选）</label>
+          <input id="setAgyPath" class="input mono" type="text" placeholder="留空自动检测 PATH" />
+        </div>
+        <div class="modal-foot">
+          <span class="foot-hint mono">config.json</span>
+          <div class="modal-foot-right">
+            <button id="settingsCancelBtn" class="btn btn-ghost" type="button">取消</button>
+            <button class="btn btn-primary" type="submit">保存参数</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
