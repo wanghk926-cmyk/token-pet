@@ -450,14 +450,16 @@ namespace TokenPetApp
             }
             else
             {
-                _winW = Math.Max(780, S + 640);
-                _winH = Math.Max(560, S + 430);
+                _winW = Math.Min(wa.Width - 12, Math.Max(780, S + 640));
+                _winH = Math.Min(wa.Height - 12, Math.Max(640, S + 500));
                 bool nearTop = _state.AnchorY < wa.Top + 360;
                 bool nearLeft = _state.AnchorX < wa.Left + 340;
                 bool nearRight = _state.AnchorX > wa.Right - 340;
 
+                double minTopY = Math.Max(124, S * 0.80);
+                double minBotMargin = Math.Max(108, S * 0.72);
                 _petCenterX = nearLeft ? 190 : (nearRight ? _winW - 190 : _winW * 0.5);
-                _petCenterY = nearTop ? 125 : _winH - Math.Max(105, S * 0.68);
+                _petCenterY = nearTop ? minTopY : _winH - minBotMargin;
             }
 
             Width = _winW;
@@ -473,10 +475,12 @@ namespace TokenPetApp
             double newTop = _state.AnchorY - _petCenterY;
             if (expanded)
             {
+                double minTopY = Math.Max(124, S * 0.80);
+                double minBotMargin = Math.Max(108, S * 0.72);
                 newLeft = Clamp(newLeft, wa.Left + 4, wa.Right - _winW - 4);
                 newTop = Clamp(newTop, wa.Top + 4, wa.Bottom - _winH - 4);
                 _petCenterX = Clamp(_state.AnchorX - newLeft, 95, _winW - 95);
-                _petCenterY = Clamp(_state.AnchorY - newTop, 95, _winH - 95);
+                _petCenterY = Clamp(_state.AnchorY - newTop, minTopY, _winH - minBotMargin);
             }
             Left = newLeft;
             Top = newTop;
@@ -708,6 +712,7 @@ namespace TokenPetApp
             _isOpen = open;
             _openTarget = open ? 1.0 : 0.0;
             _idleActName = "none";
+            if (open) _particles.RemoveAll(p => p.Kind == "zzz" || p.Kind == "soul" || p.Kind == "sweat");
 
             if (open)
             {
@@ -758,7 +763,7 @@ namespace TokenPetApp
             if (planets == null || planets.Count == 0) return res;
 
             bool openDown = _petCenterY < _winH * 0.42;
-            double radius = Math.Max(148, _state.PetSize * 1.16);
+            double radius = Math.Max(136, _state.PetSize * 1.06);
             int n = Math.Min(planets.Count, 5);
             double cardRowY = openDown ? Math.Min(_winH - 135, _petCenterY + 250) : Math.Max(136, _petCenterY - 250);
 
@@ -771,7 +776,7 @@ namespace TokenPetApp
                     ? (Math.PI * 0.5 - spread * Math.Min(1.50, 0.78 * n))
                     : (-Math.PI * 0.5 + spread * Math.Min(1.50, 0.78 * n));
                 double px = Clamp(_petCenterX + Math.Cos(ang) * radius, 44, _winW - 44);
-                double py = Clamp(_petCenterY + Math.Sin(ang) * (radius * 0.88), 44, _winH - 44);
+                double py = Clamp(_petCenterY + Math.Sin(ang) * (radius * 0.76), 44, _winH - 44);
 
                 double cx;
                 if (n == 2)
@@ -790,17 +795,36 @@ namespace TokenPetApp
         {
             _cardsHost.Children.Clear();
             var pts = ComputeGalaxyPoints();
+            if (pts.Count == 0) return;
+
+            bool openDown = _petCenterY < _winH * 0.42;
+            var built = new List<Tuple<Border, double, double>>();
+            double maxCh = 0;
+            double maxPy = double.MinValue;
+            double minPy = double.MaxValue;
+
             foreach (var item in pts)
             {
-                var planet = item.Item1;
-                double cx = item.Item4, cy = item.Item5;
-                var card = CreatePlanetCard(planet);
+                var card = CreatePlanetCard(item.Item1);
                 card.Measure(new Size(248, 460));
-                double cw = 244;
                 double ch = card.DesiredSize.Height;
-                Canvas.SetLeft(card, Clamp(cx - cw * 0.5, 8, _winW - cw - 8));
-                Canvas.SetTop(card, Clamp(cy - ch * 0.5, 8, _winH - ch - 8));
-                _cardsHost.Children.Add(card);
+                if (ch > maxCh) maxCh = ch;
+                if (item.Item3 > maxPy) maxPy = item.Item3;
+                if (item.Item3 < minPy) minPy = item.Item3;
+                built.Add(Tuple.Create(card, item.Item4, ch));
+            }
+
+            // Keep all cards top-aligned and strictly clear of planet halos!
+            double rowTop = openDown
+                ? Clamp(maxPy + 38, 12, Math.Max(12, _winH - maxCh - 12))
+                : Clamp(minPy - 38 - maxCh, 12, Math.Max(12, _winH - maxCh - 12));
+
+            foreach (var b in built)
+            {
+                double cw = 244;
+                Canvas.SetLeft(b.Item1, Clamp(b.Item2 - cw * 0.5, 8, _winW - cw - 8));
+                Canvas.SetTop(b.Item1, Clamp(rowTop, 8, Math.Max(8, _winH - b.Item3 - 8)));
+                _cardsHost.Children.Add(b.Item1);
             }
         }
 
@@ -1069,7 +1093,7 @@ namespace TokenPetApp
             if (_pettingEnergy > 0) _pettingEnergy = Math.Max(0, _pettingEnergy - dt * 1.4);
             if (_peekTimer > 0) _peekTimer = Math.Max(0, _peekTimer - dt);
 
-            if (!_state.LowDisturb && !isDocked)
+            if (!_state.LowDisturb && !isDocked && !_isOpen)
             {
                 double S = _state.PetSize;
                 if (mood == "energetic" && _rng.NextDouble() < dt * 0.9)
@@ -1745,6 +1769,17 @@ namespace TokenPetApp
 
         private void DrawSingleEye(DrawingContext dc, double ex, double ey, double rx, double ry, double lookX, double lookY, double k, string mood, double stage2, double actLid, bool isLeft)
         {
+            double lid = Math.Max(actLid, _blinkProg > 0 ? Math.Sin(_blinkProg * Math.PI) : 0);
+            if (mood == "tired") lid = Math.Max(lid, 0.38);
+            if (mood == "weak") lid = Math.Max(lid, 0.56);
+            if (mood == "depleted" && _peekTimer > 0) lid = Math.Max(lid, 0.52);
+            if (lid >= 0.82)
+            {
+                var blinkPen = new Pen(BrushFromHex("#FBF9F1"), Math.Max(2.0, 6.2 * k)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+                DrawArcStroke(dc, blinkPen, ex - rx * 0.52, ey + ry * 0.04, ex, ey + ry * 0.28, ex + rx * 0.52, ey + ry * 0.04);
+                return;
+            }
+
             var clip = new EllipseGeometry(new Point(ex, ey), rx, ry);
             dc.PushClip(clip);
             dc.DrawEllipse(BrushFromHex("#FBF9F1"), null, new Point(ex, ey), rx, ry);
@@ -1758,10 +1793,6 @@ namespace TokenPetApp
                 dc.DrawEllipse(Brushes.White, null, new Point(ex + lookX - pr * 0.34, ey + lookY - pr * 0.34), hr, hr);
             }
 
-            double lid = Math.Max(actLid, _blinkProg > 0 ? Math.Sin(_blinkProg * Math.PI) : 0);
-            if (mood == "tired") lid = Math.Max(lid, 0.38);
-            if (mood == "weak") lid = Math.Max(lid, 0.56);
-            if (mood == "depleted" && _peekTimer > 0) lid = Math.Max(lid, 0.52);
             if (lid > 0.01)
                 dc.DrawRectangle(BrushFromHex("#0D0B10"), null, new Rect(ex - rx - 4, ey - ry - 4, rx * 2 + 8, (ry * 2 + 8) * lid));
 

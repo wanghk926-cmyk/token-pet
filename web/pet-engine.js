@@ -501,7 +501,7 @@ function effectivePetCenter() {
   } else if (app.dockEdge === 'right') {
     x = lerp(rect.width - S * 0.22, rect.width - S * 0.62, peekOut);
   } else if (app.dockEdge === 'top') {
-    y = lerp(S * 0.22, S * 0.62, peekOut);
+    y = lerp(S * 0.22, Math.max(S * 0.72, 108), peekOut);
   }
   return { x, y };
 }
@@ -513,7 +513,7 @@ function computeGalaxyGeometry() {
   const center = effectivePetCenter();
   const nearTop = center.y < Math.min(240, rect.height * 0.42);
   const dirY = nearTop ? 1 : -1;
-  const radius = Math.min(Math.max(app.petSize * 1.15, 138), Math.min(rect.width * 0.36, 220));
+  const radius = Math.min(Math.max(app.petSize * 1.06, 132), Math.min(rect.width * 0.34, 210));
   const coreX = center.x;
   const coreY = center.y + dirY * (app.petSize * 0.62);
 
@@ -524,21 +524,24 @@ function computeGalaxyGeometry() {
       ? (-Math.PI / 2 + spread * Math.min(1.55, 0.72 * count))
       : (Math.PI / 2 - spread * Math.min(1.55, 0.72 * count));
     const px = clamp(center.x + Math.cos(angle) * radius, 44, rect.width - 44);
-    const py = clamp(center.y + Math.sin(angle) * (radius * 0.92), 46, rect.height - 46);
+    const py = clamp(center.y + Math.sin(angle) * (radius * 0.80), 46, rect.height - 46);
 
     let cx, cy;
     if (isMobile) {
       cx = rect.width * 0.5;
       cy = 120;
+    } else if (dirY > 0 && count === 2) {
+      cx = idx === 0 ? Math.max(146, rect.width * 0.30) : Math.min(rect.width - 146, rect.width * 0.70);
+      cy = py + 150;
     } else {
       const side = spread < 0 ? -1 : (spread > 0 ? 1 : (center.x > rect.width * 0.5 ? -1 : 1));
-      cx = clamp(px + side * 148, 132, rect.width - 132);
-      cy = clamp(py + dirY * 14, 126, rect.height - 132);
+      cx = clamp(px + side * 158, 138, rect.width - 138);
+      cy = clamp(py + dirY * 14, 136, rect.height - 136);
     }
     return { planet: p, px, py, cx, cy, angle };
   });
 
-  return { coreX, coreY, dirY, items };
+  return { coreX, coreY, dirY, isMobile, items };
 }
 
 function barColor(pct) {
@@ -641,6 +644,8 @@ function renderGalaxyCards(instant = false) {
     }
   });
 
+  positionGalaxyCards();
+
   cardsLayer.querySelectorAll('.pc-acc-tab').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -666,13 +671,36 @@ function renderGalaxyCards(instant = false) {
 
 function positionGalaxyCards() {
   if (!app.isOpen) return;
+  const rect = stage.getBoundingClientRect();
   const geo = computeGalaxyGeometry();
-  const cards = cardsLayer.querySelectorAll('.planet-card');
+  const cards = Array.from(cardsLayer.querySelectorAll('.planet-card'));
+  if (cards.length === 0) return;
+
+  if (geo.isMobile) {
+    cards.forEach((c) => { c.style.left = ''; c.style.top = ''; });
+    return;
+  }
+
+  const heights = cards.map((c) => c.offsetHeight || 220);
+  const maxCh = Math.max(...heights, 180);
+  const maxPy = Math.max(...geo.items.map((it) => it.py));
+
   geo.items.forEach((item, idx) => {
-    if (cards[idx]) {
-      cards[idx].style.left = `${item.cx}px`;
-      cards[idx].style.top = `${item.cy}px`;
+    const card = cards[idx];
+    if (!card) return;
+    const cw = card.offsetWidth || 248;
+    const ch = heights[idx];
+    const left = clamp(item.cx, cw * 0.5 + 12, Math.max(cw * 0.5 + 12, rect.width - cw * 0.5 - 12));
+    let top;
+    if (geo.dirY > 0) {
+      // Opening downward from near top: top-align all cards cleanly below planet halos!
+      const rowTop = clamp(maxPy + 38, 12, Math.max(12, rect.height - maxCh - 12));
+      top = rowTop + ch * 0.5;
+    } else {
+      top = clamp(item.cy, ch * 0.5 + 12, Math.max(ch * 0.5 + 12, rect.height - ch * 0.5 - 12));
     }
+    card.style.left = `${left}px`;
+    card.style.top = `${top}px`;
   });
 }
 
@@ -994,8 +1022,8 @@ function render(nowMs) {
     if (app.resetBubble.t >= app.resetBubble.maxT) app.resetBubble.active = false;
   }
 
-  // Ambient mood particles (disabled while docked to preserve clean fixed edge template)
-  if (!isDocked) {
+  // Ambient mood particles (disabled while docked or expanded to keep galaxy cards clean)
+  if (!isDocked && !app.isOpen) {
     if (mood === 'energetic' && Math.random() < dt * 1.0)
       spawnParticle({ x: center.x + (Math.random() - 0.5) * app.petSize * 0.55, y: center.y - app.petSize * 0.45, vy: -26, size: 5.5, kind: 'heart', color: Math.random() > 0.5 ? '#F472B6' : '#FFFFFF' });
     else if (mood === 'low' && Math.random() < dt * 0.55)
@@ -1336,6 +1364,19 @@ function render(nowMs) {
       ctx.restore();
     } else {
       const drawEye = (ex, ey, rx, ry) => {
+        const lidFrac = Math.max(actLidExtra, app.blinkProgress > 0 ? Math.sin(app.blinkProgress * Math.PI) : 0);
+        if (lidFrac >= 0.82) {
+          ctx.save();
+          ctx.strokeStyle = '#FBF9F1';
+          ctx.lineWidth = Math.max(2.0, 6.2 * k);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(ex - rx * 0.52, ey + ry * 0.04);
+          ctx.quadraticCurveTo(ex, ey + ry * 0.28, ex + rx * 0.52, ey + ry * 0.04);
+          ctx.stroke();
+          ctx.restore();
+          return;
+        }
         ctx.save();
         ctx.beginPath(); ctx.ellipse(ex, ey, rx, ry, 0, 0, Math.PI * 2);
         ctx.fillStyle = '#FBF9F1'; ctx.fill(); ctx.clip();
@@ -1346,7 +1387,6 @@ function render(nowMs) {
         const hr = (rigMood === 'energetic' || stage2 > 0.2 ? 4.4 : 3.2) * k;
         ctx.beginPath(); ctx.arc(ex + lookX - pr * 0.34, ey + lookY - pr * 0.34, hr, 0, Math.PI * 2); ctx.fill();
 
-        const lidFrac = Math.max(actLidExtra, app.blinkProgress > 0 ? Math.sin(app.blinkProgress * Math.PI) : 0);
         if (lidFrac > 0.01) {
           ctx.fillStyle = '#0D0B10';
           ctx.fillRect(ex - rx - 4, ey - ry - 4, rx * 2 + 8, (ry * 2 + 8) * lidFrac);
