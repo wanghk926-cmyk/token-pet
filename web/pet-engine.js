@@ -236,6 +236,8 @@ function basePoseForMood(mood) {
 }
 
 function desiredPoseKey(mood, stage2) {
+  // When docked to screen edge, lock to the fixed edge-cling rig template across all quota states
+  if (app.dockEdge !== 'none') return 'rig';
   if (stage2 >= 0.06 || app.recharge.active || app.pettingEnergy > 0.35) return 'rig';
   if (app.idleAct.name !== 'none') return ACTION_POSE_MAP[app.idleAct.name] || 'rig';
   return basePoseForMood(mood);
@@ -339,7 +341,7 @@ function updatePoseMorph(targetPose, dt, center) {
 
 function startIdleAction(forcedName = null) {
   const mood = currentMood();
-  if (app.isOpen || app.dragging || app.recharge.active) return;
+  if (app.isOpen || app.dragging || app.recharge.active || app.dockEdge !== 'none') return;
   let pool;
   if (forcedName) {
     pool = [forcedName];
@@ -840,8 +842,10 @@ function render(nowMs) {
   const stage3 = clamp((op - 0.36) / 0.34, 0, 1);
   const partEase = easeOutBack(stage2);
 
-  // Idle action scheduler (calm 18-34s autonomous companion cadence)
-  if (nowMs >= app.nextIdleActAt && app.idleAct.name === 'none' && !app.isOpen && !app.dragging) {
+  const isDocked = app.dockEdge !== 'none';
+
+  // Idle action scheduler (calm 18-34s autonomous companion cadence; paused while docked to keep fixed template)
+  if (!isDocked && nowMs >= app.nextIdleActAt && app.idleAct.name === 'none' && !app.isOpen && !app.dragging) {
     startIdleAction();
     app.nextIdleActAt = nowMs + 18000 + Math.random() * 16000;
   }
@@ -978,7 +982,7 @@ function render(nowMs) {
   }
 
   // Blink & mood spawners
-  if (nowMs >= app.nextBlinkAt && mood !== 'depleted') {
+  if (nowMs >= app.nextBlinkAt && (isDocked || mood !== 'depleted')) {
     app.blinkProgress = 1;
     app.nextBlinkAt = nowMs + (mood === 'tired' ? 1800 : 2800) + Math.random() * 2800;
   }
@@ -990,15 +994,17 @@ function render(nowMs) {
     if (app.resetBubble.t >= app.resetBubble.maxT) app.resetBubble.active = false;
   }
 
-  // Ambient mood particles
-  if (mood === 'energetic' && Math.random() < dt * 1.0)
-    spawnParticle({ x: center.x + (Math.random() - 0.5) * app.petSize * 0.55, y: center.y - app.petSize * 0.45, vy: -26, size: 5.5, kind: 'heart', color: Math.random() > 0.5 ? '#F472B6' : '#FFFFFF' });
-  else if (mood === 'low' && Math.random() < dt * 0.55)
-    spawnParticle({ x: center.x + app.petSize * 0.32, y: center.y - app.petSize * 0.25, vx: 6, vy: 18, size: 4.5, kind: 'sweat', maxLife: 0.9 });
-  else if (mood === 'weak' && Math.random() < dt * 0.42)
-    spawnParticle({ x: center.x + app.petSize * 0.12, y: center.y - app.petSize * 0.36, vx: 6, vy: -18, size: 7, kind: 'soul', maxLife: 2.0 });
-  else if (mood === 'depleted' && Math.random() < dt * 0.72)
-    spawnParticle({ x: center.x + app.petSize * 0.24, y: center.y - app.petSize * 0.18, vx: 10, vy: -20, size: 7, kind: 'zzz', maxLife: 1.9 });
+  // Ambient mood particles (disabled while docked to preserve clean fixed edge template)
+  if (!isDocked) {
+    if (mood === 'energetic' && Math.random() < dt * 1.0)
+      spawnParticle({ x: center.x + (Math.random() - 0.5) * app.petSize * 0.55, y: center.y - app.petSize * 0.45, vy: -26, size: 5.5, kind: 'heart', color: Math.random() > 0.5 ? '#F472B6' : '#FFFFFF' });
+    else if (mood === 'low' && Math.random() < dt * 0.55)
+      spawnParticle({ x: center.x + app.petSize * 0.32, y: center.y - app.petSize * 0.25, vx: 6, vy: 18, size: 4.5, kind: 'sweat', maxLife: 0.9 });
+    else if (mood === 'weak' && Math.random() < dt * 0.42)
+      spawnParticle({ x: center.x + app.petSize * 0.12, y: center.y - app.petSize * 0.36, vx: 6, vy: -18, size: 7, kind: 'soul', maxLife: 2.0 });
+    else if (mood === 'depleted' && Math.random() < dt * 0.72)
+      spawnParticle({ x: center.x + app.petSize * 0.24, y: center.y - app.petSize * 0.18, vx: 10, vy: -20, size: 7, kind: 'zzz', maxLife: 1.9 });
+  }
 
   // Recharge star
   let rechargeFlash = 0, rechargeMouth = false, rechargeHop = 0;
@@ -1106,13 +1112,13 @@ function render(nowMs) {
   actScaleX = lerp(1, actScaleX, actWeight);
   actScaleY = lerp(1, actScaleY, actWeight);
   const isPerformingOnRig = app.idleAct.name !== 'none' && targetPose === 'rig';
-  const rigMood = isPerformingOnRig ? (app.idleAct.name === 'happy_hop' ? 'energetic' : 'good') : mood;
+  const rigMood = isDocked ? 'good' : (isPerformingOnRig ? (app.idleAct.name === 'happy_hop' ? 'energetic' : 'good') : mood);
 
   const k = S / 512;
   let scaleX = (1 + breath * breathAmp + stage1 * 0.09) * mc.sx * actScaleX;
   let scaleY = (1 - breath * breathAmp - stage1 * 0.11) * mc.sy * actScaleY;
-  let bobY = (rigMood === 'energetic' ? -Math.abs(Math.sin(t * 3.1)) * 7 : (targetPose !== 'rig' ? 0 : Math.sin(t * 2.0) * 2.2)) - actHop - rechargeHop + mc.tuckY * k;
-  let tilt = (rigMood === 'confused' ? 0.11 + Math.sin(t * 1.4) * 0.03 : (targetPose !== 'rig' ? 0 : Math.sin(t * 1.3) * 0.025)) + actTilt + mc.tilt;
+  let bobY = (isDocked ? 0 : (rigMood === 'energetic' ? -Math.abs(Math.sin(t * 3.1)) * 7 : (targetPose !== 'rig' ? 0 : Math.sin(t * 2.0) * 2.2))) - actHop - rechargeHop + mc.tuckY * k;
+  let tilt = (isDocked ? 0 : (rigMood === 'confused' ? 0.11 + Math.sin(t * 1.4) * 0.03 : (targetPose !== 'rig' ? 0 : Math.sin(t * 1.3) * 0.025))) + actTilt + mc.tilt;
 
   const clingAmt = app.dockEdge === 'none' ? 0 : (1 - (app.isOpen ? 1 : app.edgePeek * 0.65));
   if (app.dockEdge === 'left') tilt = lerp(tilt, 0.56, clingAmt);
@@ -1284,10 +1290,13 @@ function render(nowMs) {
     const scarfSway = Math.sin(t * 2.1 - 0.5) * 0.04 + actScarfExtra;
     drawSprite(images.scarf, 0, 0, scarfSway, 256, 370);
 
-    // Secondary low-quota dot on scarf
+    // Low-quota / secondary alert dot on scarf
     const secAlerts = app.summary?.petState?.secondaryAlerts || [];
-    if (secAlerts.length > 0) {
-      const dotColor = secAlerts[0].color;
+    let dotColor = null;
+    if (isDocked && (mood === 'depleted' || mood === 'weak')) dotColor = '#FF7979';
+    else if (isDocked && (mood === 'low' || mood === 'tired')) dotColor = '#F8D778';
+    else if (secAlerts.length > 0) dotColor = secAlerts[0].color;
+    if (dotColor) {
       const pulse = 0.55 + 0.45 * Math.sin(t * 4.2);
       ctx.save();
       const dg = ctx.createRadialGradient(0, 128 * k, 2 * k, 0, 128 * k, 22 * k);
@@ -1515,11 +1524,11 @@ canvas.addEventListener('pointerup', () => {
   const r = stage.getBoundingClientRect();
   const edgeZone = app.petSize * 0.46;
   if (app.petX <= edgeZone) {
-    app.dockEdge = 'left'; app.petX = app.petSize * 0.24; showToast('墨团扒住了左边缘');
+    app.dockEdge = 'left'; app.idleAct.name = 'none'; app.petX = app.petSize * 0.24; showToast('墨团扒住了左边缘');
   } else if (app.petX >= r.width - edgeZone) {
-    app.dockEdge = 'right'; app.petX = r.width - app.petSize * 0.24; showToast('墨团扒住了右边缘');
+    app.dockEdge = 'right'; app.idleAct.name = 'none'; app.petX = r.width - app.petSize * 0.24; showToast('墨团扒住了右边缘');
   } else if (app.petY <= edgeZone) {
-    app.dockEdge = 'top'; app.petY = app.petSize * 0.24; showToast('墨团扒住了上边缘');
+    app.dockEdge = 'top'; app.idleAct.name = 'none'; app.petY = app.petSize * 0.24; showToast('墨团扒住了上边缘');
   } else {
     app.dockEdge = 'none';
   }
@@ -1666,6 +1675,7 @@ if (appleCtxMenu) {
       closeAppleCtxMenu();
     } else if (btn.dataset.edge) {
       app.dockEdge = btn.dataset.edge;
+      if (app.dockEdge !== 'none') app.idleAct.name = 'none';
       resizeCanvas();
       renderAppleCtxMenu();
     } else if (btn.dataset.size) {

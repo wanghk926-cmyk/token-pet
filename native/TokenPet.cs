@@ -510,6 +510,8 @@ namespace TokenPetApp
 
         private string DesiredPoseKey(string mood, double stage2)
         {
+            // When docked to screen edge, lock to the fixed edge-cling rig template across all quota states
+            if (_state.DockEdge != "none") return "rig";
             if (stage2 >= 0.06 || _rechargeActive || _pettingEnergy > 0.35) return "rig";
             if (_idleActName != "none")
             {
@@ -524,7 +526,7 @@ namespace TokenPetApp
         private void StartIdleAction(string forcedName)
         {
             string mood = CurrentMood();
-            if (_isOpen || _dragging || _rechargeActive) return;
+            if (_isOpen || _dragging || _rechargeActive || _state.DockEdge != "none") return;
 
             string[] pool;
             if (!string.IsNullOrEmpty(forcedName)) pool = new[] { forcedName };
@@ -670,18 +672,21 @@ namespace TokenPetApp
                 if (_state.AnchorX <= wa.Left + edgeThresh)
                 {
                     _state.DockEdge = "left";
+                    _idleActName = "none";
                     _state.AnchorX = wa.Left + S * 0.24;
                     if (!_isOpen) ApplyWindowBoundsForState(false);
                 }
                 else if (_state.AnchorX >= wa.Right - edgeThresh)
                 {
                     _state.DockEdge = "right";
+                    _idleActName = "none";
                     _state.AnchorX = wa.Right - S * 0.24;
                     if (!_isOpen) ApplyWindowBoundsForState(false);
                 }
                 else if (_state.AnchorY <= wa.Top + edgeThresh)
                 {
                     _state.DockEdge = "top";
+                    _idleActName = "none";
                     _state.AnchorY = wa.Top + S * 0.24;
                     if (!_isOpen) ApplyWindowBoundsForState(false);
                 }
@@ -1034,8 +1039,10 @@ namespace TokenPetApp
             }
             _cardsHost.Opacity = Clamp((_openProgress - 0.55) / 0.35, 0, 1);
 
-            // Autonomous idle action scheduler (calm 18-34s companion cadence)
-            if (!_state.LowDisturb && now >= _nextIdleActSec && _idleActName == "none" && !_isOpen && !_dragging)
+            bool isDocked = _state.DockEdge != "none";
+
+            // Autonomous idle action scheduler (calm 18-34s companion cadence; paused while docked to keep fixed template)
+            if (!_state.LowDisturb && !isDocked && now >= _nextIdleActSec && _idleActName == "none" && !_isOpen && !_dragging)
             {
                 StartIdleAction(null);
                 _nextIdleActSec = now + 18.0 + _rng.NextDouble() * 16.0;
@@ -1053,7 +1060,7 @@ namespace TokenPetApp
             }
 
             string mood = CurrentMood();
-            if (now >= _nextBlinkSec && mood != "depleted")
+            if (now >= _nextBlinkSec && (isDocked || mood != "depleted"))
             {
                 _blinkProg = 1.0;
                 _nextBlinkSec = now + (mood == "tired" ? 1.8 : 2.8) + _rng.NextDouble() * 2.8;
@@ -1062,7 +1069,7 @@ namespace TokenPetApp
             if (_pettingEnergy > 0) _pettingEnergy = Math.Max(0, _pettingEnergy - dt * 1.4);
             if (_peekTimer > 0) _peekTimer = Math.Max(0, _peekTimer - dt);
 
-            if (!_state.LowDisturb)
+            if (!_state.LowDisturb && !isDocked)
             {
                 double S = _state.PetSize;
                 if (mood == "energetic" && _rng.NextDouble() < dt * 0.9)
@@ -1373,13 +1380,14 @@ namespace TokenPetApp
                 actScX = Lerp(1.0, actScX, actWeight);
                 actScY = Lerp(1.0, actScY, actWeight);
 
+                bool isDocked = _state.DockEdge != "none";
                 bool performingOnRig = _idleActName != "none" && targetPose == "rig";
-                string rigMood = performingOnRig ? (_idleActName == "happy_hop" ? "energetic" : "good") : mood;
+                string rigMood = isDocked ? "good" : (performingOnRig ? (_idleActName == "happy_hop" ? "energetic" : "good") : mood);
 
                 double sx = (1.0 + breath * breathAmp + stage1 * 0.09) * mSx * actScX;
                 double sy = (1.0 - breath * breathAmp - stage1 * 0.11) * mSy * actScY;
-                double bobY = (rigMood == "energetic" ? -Math.Abs(Math.Sin(t * 3.1)) * 6.5 : (targetPose != "rig" ? 0 : Math.Sin(t * 2.0) * 2.0)) - actHop - rechargeHop + mTuckY * k;
-                double tiltDeg = (rigMood == "confused" ? 6.5 + Math.Sin(t * 1.4) * 1.8 : (targetPose != "rig" ? 0 : Math.Sin(t * 1.3) * 1.4)) + actTiltDeg + mTiltDeg;
+                double bobY = (isDocked ? 0 : (rigMood == "energetic" ? -Math.Abs(Math.Sin(t * 3.1)) * 6.5 : (targetPose != "rig" ? 0 : Math.Sin(t * 2.0) * 2.0))) - actHop - rechargeHop + mTuckY * k;
+                double tiltDeg = (isDocked ? 0 : (rigMood == "confused" ? 6.5 + Math.Sin(t * 1.4) * 1.8 : (targetPose != "rig" ? 0 : Math.Sin(t * 1.3) * 1.4))) + actTiltDeg + mTiltDeg;
 
                 if (_state.DockEdge == "left") tiltDeg = Lerp(tiltDeg, 33.0, clingAmt);
                 else if (_state.DockEdge == "right") tiltDeg = Lerp(tiltDeg, -33.0, clingAmt);
@@ -1549,9 +1557,13 @@ namespace TokenPetApp
 
                     var ps = GetDict(_summary, "petState");
                     var secAlerts = ps != null && ps.ContainsKey("secondaryAlerts") ? ps["secondaryAlerts"] as ArrayList : null;
-                    if (secAlerts != null && secAlerts.Count > 0)
+                    string scarfDotHex = null;
+                    if (isDocked && (mood == "depleted" || mood == "weak")) scarfDotHex = "#FF7979";
+                    else if (isDocked && (mood == "low" || mood == "tired")) scarfDotHex = "#F8D778";
+                    else if (secAlerts != null && secAlerts.Count > 0) scarfDotHex = GetStr(secAlerts[0] as Dictionary<string, object>, "color", "#65E6B5");
+                    if (!string.IsNullOrEmpty(scarfDotHex))
                     {
-                        Color dCol = ColorFromHex(GetStr(secAlerts[0] as Dictionary<string, object>, "color", "#65E6B5"));
+                        Color dCol = ColorFromHex(scarfDotHex);
                         byte pa = (byte)(140 + 115 * Math.Sin(t * 4.2));
                         var dg = new RadialGradientBrush(Color.FromArgb(pa, dCol.R, dCol.G, dCol.B), Color.FromArgb(0, dCol.R, dCol.G, dCol.B));
                         dc.DrawEllipse(dg, null, new Point(0, 128 * k), 20 * k, 20 * k);
@@ -1798,6 +1810,7 @@ namespace TokenPetApp
         private void DockToEdge(string edge)
         {
             _state.DockEdge = edge;
+            if (edge != "none") _idleActName = "none";
             Rect wa = GetCurrentMonitorWorkAreaDip();
             double S = _state.PetSize;
             if (edge == "none")
