@@ -900,10 +900,13 @@ namespace TokenPetApp
             var c5 = GetDict(acc, "claude5h");
             var c7 = GetDict(acc, "claudeWeekly");
 
-            stack.Children.Add(MakeBarBlock("5h 额度", "5h 重置", w5));
-            stack.Children.Add(MakeBarBlock("7d 周额", "7d 重置", w7));
-            if (c7 != null || c5 != null)
-                stack.Children.Add(MakeBarBlock("Claude", "Claude 7d 重置", c7 ?? c5));
+            bool isAgy = provider == "antigravity";
+            stack.Children.Add(MakeBarBlock(isAgy ? "Gemini 5h" : "5h 额度", isAgy ? "Gemini 5h 重置" : "5h 重置", w5));
+            stack.Children.Add(MakeBarBlock(isAgy ? "Gemini 7d" : "7d 周额", isAgy ? "Gemini 7d 重置" : "7d 重置", w7));
+            if (c5 != null)
+                stack.Children.Add(MakeBarBlock("Claude 5h", "Claude 5h 重置", c5));
+            if (c7 != null)
+                stack.Children.Add(MakeBarBlock("Claude 7d", "Claude 7d 重置", c7));
 
             // Footer
             var foot = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 5, 0, 0) };
@@ -939,7 +942,7 @@ namespace TokenPetApp
         {
             var wrap = new StackPanel { Margin = new Thickness(0, 0, 0, 6) };
             var g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(60) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
 
@@ -967,7 +970,7 @@ namespace TokenPetApp
                 CornerRadius = new CornerRadius(3.5),
                 Background = BrushFromHex(hex),
                 HorizontalAlignment = HorizontalAlignment.Left,
-                Width = Math.Round(126 * ratio)
+                Width = Math.Round(114 * ratio)
             };
             Grid.SetColumn(track, 1);
             g.Children.Add(track);
@@ -2011,6 +2014,7 @@ namespace TokenPetApp
                             string aid = GetStr(acc, "id", "");
                             CheckWindowResetAlert(label, col, aid, "5h", "5h 额度", GetDict(acc, "window5h"));
                             CheckWindowResetAlert(label, col, aid, "7d", "7d 周额度", GetDict(acc, "windowWeekly"));
+                            CheckWindowResetAlert(label, col, aid, "cl5h", "Claude 5h", GetDict(acc, "claude5h"));
                             CheckWindowResetAlert(label, col, aid, "cl7d", "Claude 7d", GetDict(acc, "claudeWeekly"));
                         }
                     }

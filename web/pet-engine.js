@@ -396,6 +396,7 @@ async function fetchSummary(silent = true) {
         for (const [wKey, wLabel, win] of [
           ['5h', '5h', acc.window5h],
           ['7d', '7d 周额度', acc.windowWeekly],
+          ['cl5h', 'Claude 5h', acc.claude5h],
           ['cl7d', 'Claude 7d', acc.claudeWeekly]
         ]) {
           if (!win) continue;
@@ -605,9 +606,11 @@ function renderGalaxyCards(instant = false) {
       `;
     };
 
-    const claudeBlock = (acc.claude5h || acc.claudeWeekly)
-      ? meterBlock('Claude', 'Claude 7d 重置', acc.claudeWeekly || acc.claude5h)
-      : '';
+    const isAgy = planet.provider === 'antigravity';
+    const claudeBlocks = [
+      acc.claude5h ? meterBlock('Claude 5h', 'Claude 5h 重置', acc.claude5h) : '',
+      acc.claudeWeekly ? meterBlock('Claude 7d', 'Claude 7d 重置', acc.claudeWeekly) : ''
+    ].join('');
 
     card.innerHTML = `
       <div class="pc-head">
@@ -619,9 +622,9 @@ function renderGalaxyCards(instant = false) {
       </div>
       <div class="pc-email">${escapeHtml(displayName)}</div>
       ${tabsHtml}
-      ${meterBlock('5h 额度', '5h 重置', acc.window5h)}
-      ${meterBlock('7d 周额', '7d 重置', acc.windowWeekly)}
-      ${claudeBlock}
+      ${meterBlock(isAgy ? 'Gemini 5h' : '5h 额度', isAgy ? 'Gemini 5h 重置' : '5h 重置', acc.window5h)}
+      ${meterBlock(isAgy ? 'Gemini 7d' : '7d 周额', isAgy ? 'Gemini 7d 重置' : '7d 重置', acc.windowWeekly)}
+      ${claudeBlocks}
       <div class="pc-foot">
         <span>${escapeHtml(acc.statusText || '')}</span>
         ${planet.provider === 'antigravity'
