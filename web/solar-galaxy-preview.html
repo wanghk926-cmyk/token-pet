@@ -1,0 +1,1360 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>墨团 Token Pet · 太阳系星系交互预览</title>
+  <style>
+    :root,
+    [data-theme="dark"] {
+      --bg: #0c0e17;
+      --stage-bg: radial-gradient(circle at 50% 56%, #1d2240 0%, #101321 52%, #090b12 100%);
+      --surface: rgba(20, 23, 35, 0.88);
+      --card: rgba(24, 28, 42, 0.88);
+      --border: rgba(255, 255, 255, 0.11);
+      --border-hi: rgba(167, 139, 250, 0.42);
+      --text: #f5f5f7;
+      --muted: #9ea5b8;
+      --chip: rgba(255, 255, 255, 0.07);
+      --sun: #f6c453;
+      --mint: #65e6b5;
+      --violet: #a78bfa;
+      --coral: #ff8a65;
+      --danger: #ff7979;
+      --warn: #ff9f5a;
+    }
+
+    [data-theme="light"] {
+      --bg: #eef2f8;
+      --stage-bg: radial-gradient(circle at 50% 56%, #ffffff 0%, #e7edf7 56%, #d9e2f2 100%);
+      --surface: rgba(255, 255, 255, 0.92);
+      --card: rgba(24, 28, 42, 0.92);
+      --border: rgba(17, 20, 34, 0.12);
+      --border-hi: rgba(124, 58, 237, 0.35);
+      --text: #121521;
+      --muted: #5a6278;
+      --chip: rgba(17, 20, 34, 0.06);
+      --sun: #d97706;
+      --mint: #10b981;
+      --violet: #7c3aed;
+      --coral: #ea580c;
+      --danger: #ef4444;
+      --warn: #f97316;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      font-size: 13.5px;
+      overflow: hidden;
+    }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .hidden { display: none !important; }
+
+    .shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      height: 100dvh;
+      padding: 10px 14px 12px;
+      gap: 9px;
+    }
+
+    /* Top bar — restrained copy (Rule 8) */
+    .topbar {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 14px;
+      border-radius: 13px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+      z-index: 30;
+    }
+    .bar-left, .bar-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .back-link {
+      text-decoration: none;
+      color: var(--muted);
+      font-size: 12.5px;
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .back-link:hover { color: var(--text); background: var(--chip); }
+    .title { margin: 0; font-size: 15px; font-weight: 600; white-space: nowrap; }
+    .info-btn {
+      width: 24px; height: 24px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--chip); color: var(--muted);
+      font-size: 12px; font-weight: 700; font-style: italic; cursor: pointer; flex-shrink: 0;
+    }
+    .status-badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12px; font-weight: 600;
+      padding: 3px 10px; border-radius: 999px;
+      background: rgba(167, 139, 250, 0.14);
+      color: var(--violet);
+      border: 1px solid rgba(167, 139, 250, 0.30);
+      white-space: nowrap;
+    }
+    .status-dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; }
+
+    .btn {
+      height: 34px; padding: 0 11px; border-radius: 8px;
+      border: 1px solid var(--border); background: transparent; color: var(--text);
+      font-size: 12.5px; cursor: pointer; white-space: nowrap;
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .btn:hover { background: var(--chip); }
+    .btn-primary {
+      background: var(--text); color: var(--bg); border-color: transparent; font-weight: 600;
+    }
+
+    /* Info Popover */
+    .info-pop {
+      position: absolute; top: 52px; left: 14px;
+      width: min(430px, calc(100vw - 28px));
+      background: #191d2b; color: #f5f5f7;
+      border: 1px solid rgba(167, 139, 250, 0.34);
+      border-radius: 13px; padding: 14px 16px;
+      box-shadow: 0 22px 50px rgba(0, 0, 0, 0.5);
+      z-index: 60;
+    }
+    .pop-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+    .pop-close {
+      width: 26px; height: 26px; border-radius: 6px;
+      border: 1px solid rgba(255,255,255,0.14); background: transparent; color: #a4a9ba; cursor: pointer;
+    }
+    .info-pop ul { margin: 0; padding-left: 16px; display: grid; gap: 6px; font-size: 12.5px; color: #c8cde0; }
+
+    /* Collapsible Control Strip (Rule 10) */
+    .ctrl-strip {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 7px 12px; border-radius: 12px;
+      background: var(--surface); border: 1px solid var(--border);
+      z-index: 25;
+    }
+    .ctrl-scroll {
+      display: flex; align-items: center; gap: 8px;
+      overflow-x: auto; scrollbar-width: none;
+    }
+    .ctrl-scroll::-webkit-scrollbar { display: none; }
+    .strip-lbl { font-size: 12px; color: var(--muted); white-space: nowrap; }
+    .strip-div { width: 1px; height: 18px; background: var(--border); flex-shrink: 0; }
+    .seg { display: flex; gap: 4px; }
+    .pill {
+      height: 28px; padding: 0 9px; border-radius: 7px;
+      border: 1px solid var(--border); background: transparent; color: var(--muted);
+      font-size: 12px; cursor: pointer; white-space: nowrap;
+    }
+    .pill:hover { color: var(--text); background: var(--chip); }
+    .pill.active {
+      background: var(--violet); color: #0c0e17; border-color: var(--violet); font-weight: 600;
+    }
+    .pill.active-sun {
+      background: #f6c453; color: #1a1203; border-color: #f6c453; font-weight: 600;
+    }
+    .collapse-btn {
+      height: 28px; padding: 0 10px; border-radius: 7px;
+      border: 1px solid var(--border); background: transparent; color: var(--muted);
+      font-size: 12px; cursor: pointer; flex-shrink: 0;
+    }
+    .restore-fab {
+      position: fixed; right: 18px; bottom: 18px;
+      height: 36px; padding: 0 14px; border-radius: 999px;
+      border: 1px solid var(--border-hi); background: var(--surface); color: var(--text);
+      font-size: 12px; cursor: pointer; z-index: 45;
+      box-shadow: 0 10px 24px rgba(0,0,0,0.35);
+    }
+
+    /* Interactive Stage */
+    .stage {
+      position: relative;
+      flex: 1 1 0;
+      min-height: 0;
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      background: var(--stage-bg);
+      overflow: hidden;
+      user-select: none;
+    }
+    .pet-canvas {
+      position: absolute; inset: 0; width: 100%; height: 100%; display: block; z-index: 5;
+    }
+
+    /* Mode Indicator Pill above Solar System */
+    .focus-banner {
+      position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 14px; border-radius: 999px;
+      background: rgba(18, 21, 33, 0.84);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(14px);
+      color: #f5f5f7; font-size: 12.5px;
+      z-index: 16; pointer-events: auto;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
+      white-space: nowrap;
+    }
+    .focus-banner-tag {
+      font-size: 11px; padding: 1px 7px; border-radius: 999px;
+      background: rgba(255, 255, 255, 0.11); color: #cbd5e1;
+    }
+
+    /* Cards Layer */
+    .cards-layer {
+      position: absolute; inset: 0; pointer-events: none; z-index: 12;
+    }
+    .planet-card {
+      position: absolute;
+      width: 244px;
+      background: var(--card);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 14px;
+      padding: 12px 14px;
+      color: #f5f5f7;
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      pointer-events: auto;
+      opacity: 0;
+      transform: translate(-50%, -50%) scale(0.84);
+      transition: opacity 0.24s ease, transform 0.32s cubic-bezier(0.34, 1.45, 0.64, 1), border-color 0.2s ease;
+    }
+    .planet-card.visible { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    .planet-card.is-selected { border-color: rgba(255, 255, 255, 0.36); box-shadow: 0 22px 48px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.16); }
+
+    .pc-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 3px; }
+    .pc-brand { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13.5px; }
+    .pc-orb { width: 10px; height: 10px; border-radius: 999px; flex-shrink: 0; }
+    .pc-right-badges { display: flex; align-items: center; gap: 4px; }
+    .pc-plan {
+      font-size: 10.5px; padding: 1px 7px; border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.16); color: #cbd5e1;
+    }
+    .pc-live {
+      font-size: 10px; padding: 1px 6px; border-radius: 999px;
+      background: rgba(101, 230, 181, 0.18); color: #65e6b5;
+      border: 1px solid rgba(101, 230, 181, 0.36);
+    }
+    .pc-email { font-size: 11.5px; color: #a4a9ba; margin-bottom: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .pc-tabs { display: flex; gap: 4px; margin-bottom: 8px; flex-wrap: wrap; }
+    .pc-tab {
+      font-size: 11px; padding: 2px 7px; border-radius: 6px;
+      border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.05); color: #a4a9ba; cursor: pointer;
+    }
+    .pc-tab.active { background: rgba(167, 139, 250, 0.24); border-color: rgba(167, 139, 250, 0.55); color: #fff; }
+    .pc-meter { margin-bottom: 8px; }
+    .pc-row { display: grid; grid-template-columns: 64px 1fr 38px; align-items: center; gap: 7px; font-size: 12px; margin-bottom: 2px; }
+    .pc-lbl { color: #a4a9ba; }
+    .pc-track { height: 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.10); overflow: hidden; }
+    .pc-fill { height: 100%; border-radius: 999px; transition: width 0.35s ease; }
+    .pc-pct { text-align: right; font-weight: 600; }
+    .pc-sub { font-size: 10.5px; color: #8f96aa; padding-left: 71px; }
+    .pc-foot {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.08);
+      font-size: 11px; color: #9ea5b8;
+    }
+    .pc-focus-btn {
+      border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.08);
+      color: #f5f5f7; font-size: 11px; padding: 2px 8px; border-radius: 6px; cursor: pointer;
+    }
+    .pc-focus-btn:hover { background: rgba(255,255,255,0.16); }
+
+    /* Non-normal State Overlay (empty / loading / error / disconnected) */
+    .state-overlay {
+      position: absolute; inset: 0;
+      display: flex; align-items: center; justify-content: center;
+      pointer-events: none; z-index: 18; padding: 16px;
+    }
+    .state-box {
+      pointer-events: auto;
+      width: min(320px, 100%);
+      background: rgba(22, 26, 39, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 16px; padding: 18px 20px; text-align: center;
+      color: #f5f5f7; box-shadow: 0 20px 50px rgba(0,0,0,0.45);
+      backdrop-filter: blur(16px);
+    }
+    .state-box h3 { margin: 0 0 8px; font-size: 15px; }
+    .state-box .btn { margin-top: 8px; color: #f5f5f7; border-color: rgba(255,255,255,0.2); }
+
+    /* Bottom quick planet selector (accessible + mobile friendly!) */
+    .orbit-dock {
+      position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 6px;
+      padding: 5px 8px; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+      z-index: 20; max-width: calc(100% - 20px); overflow-x: auto; scrollbar-width: none;
+    }
+    .orbit-dock::-webkit-scrollbar { display: none; }
+    .dock-chip {
+      height: 32px; padding: 0 11px; border-radius: 999px;
+      border: 1px solid transparent; background: transparent; color: var(--muted);
+      font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+      white-space: nowrap; flex-shrink: 0;
+    }
+    .dock-chip:hover { background: var(--chip); color: var(--text); }
+    .dock-chip.active {
+      background: var(--chip); color: var(--text); border-color: var(--border-hi); font-weight: 600;
+    }
+    .dock-dot { width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0; }
+
+    .toast {
+      position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%);
+      background: #f5f5f7; color: #11131d;
+      padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+      z-index: 90; box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+    }
+
+    /* Mobile layout (Rule 6: 375x812 first-class single-column flow, >=40px tap targets) */
+    @media (max-width: 767px) {
+      .shell { padding: 8px; gap: 7px; }
+      .topbar { flex-wrap: wrap; padding: 8px 10px; }
+      .bar-left { width: 100%; }
+      .bar-left .status-badge { margin-left: auto; }
+      .bar-right { width: 100%; display: grid; grid-template-columns: 44px 1fr 1fr; gap: 6px; }
+      .btn, .pill, .collapse-btn, .dock-chip { min-height: 40px; }
+      .focus-banner { top: 8px; font-size: 11.5px; max-width: calc(100% - 16px); }
+      .cards-layer {
+        top: 262px; bottom: 62px; left: 0; right: 0;
+        display: flex; flex-direction: column; gap: 8px;
+        padding: 4px 10px 8px; overflow-y: auto; pointer-events: auto;
+      }
+      .planet-card {
+        position: static !important;
+        width: 100%;
+        transform: scale(0.98);
+      }
+      .planet-card.visible { transform: scale(1); }
+      .orbit-dock { bottom: 8px; padding: 4px 6px; }
+      .toast { bottom: 76px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="bar-left">
+        <a class="back-link" href="/pet.html">← 现网版</a>
+        <h1 class="title">太阳系星系交互</h1>
+        <button id="infoBtn" class="info-btn" type="button" aria-label="交互说明">i</button>
+        <span id="statusBadge" class="status-badge">
+          <span id="statusDot" class="status-dot" style="background:#f6c453"></span>
+          <span id="statusText">同步中</span>
+        </span>
+      </div>
+      <div class="bar-right">
+        <button id="themeBtn" class="btn" type="button" title="切换深浅主题">☀</button>
+        <button id="toggleGalaxyBtn" class="btn" type="button">收起星系</button>
+        <button id="refreshBtn" class="btn btn-primary" type="button">↻ 同步</button>
+      </div>
+
+      <div id="infoPop" class="info-pop hidden" role="dialog" aria-label="太阳系星系交互说明">
+        <div class="pop-head">
+          <strong>太阳系星系与多 Agent 规则</strong>
+          <button id="infoClose" class="pop-close" type="button">✕</button>
+        </div>
+        <ul>
+          <li><strong>中心太阳（全部总览）</strong>：点击中心恒星，墨团切换为全部 Agent 综合状态，展开区同时显示所有 Agent 卡片。</li>
+          <li><strong>外围行星（单选 Agent）</strong>：每颗公转行星对应 1 个 Agent。鼠标移入星盘时公转自动减速停稳；点击单颗行星即锁定该 Agent 状态，并聚焦展示其详情卡。</li>
+          <li><strong>活跃脉冲环</strong>：最近 5 分钟内存在真实会话写入或配额消耗的 Agent 行星会亮起外圈活跃信号环。</li>
+          <li><strong>口径规则</strong>：Antigravity 仅统计 Gemini 额度（不计入 Claude 池）；带 5h 额度时优先统计 5h，无 5h 额度则统计 7d 周额（7d=0% 彻底耗尽时兜底判 0%）。</li>
+          <li><strong>多 Agent 并发判定</strong>：默认采用「活跃短板优先」（木桶原理），防止单路快耗尽被高额平台掩盖；上方控制条可切换对比其他算法。</li>
+        </ul>
+      </div>
+    </header>
+
+    <!-- Collapsible View & Rule Bar -->
+    <div id="ctrlStrip" class="ctrl-strip">
+      <div class="ctrl-scroll">
+        <span class="strip-lbl">运行场景</span>
+        <div class="seg" id="scenarioPills">
+          <button class="pill active" data-scene="dual_active" type="button">双 Agent 并发</button>
+          <button class="pill" data-scene="triple_active" type="button">三 Agent 并发</button>
+          <button class="pill" data-scene="live" type="button">本机实时</button>
+          <button class="pill" data-scene="unauth" type="button">未连接</button>
+          <button class="pill" data-scene="empty" type="button">空列表</button>
+          <button class="pill" data-scene="loading" type="button">加载中</button>
+          <button class="pill" data-scene="error" type="button">服务异常</button>
+        </div>
+        <span class="strip-div"></span>
+        <span class="strip-lbl">多 Agent 判定</span>
+        <div class="seg" id="strategyPills">
+          <button class="pill active" data-strat="min_active" type="button">短板优先</button>
+          <button class="pill" data-strat="last_active" type="button">最近活跃</button>
+          <button class="pill" data-strat="avg" type="button">算术平均</button>
+        </div>
+      </div>
+      <button id="stripCollapse" class="collapse-btn" type="button">收起</button>
+    </div>
+    <button id="stripRestore" class="restore-fab hidden" type="button">控制条</button>
+
+    <main id="stage" class="stage">
+      <div id="focusBanner" class="focus-banner">
+        <span id="bannerDot" class="status-dot" style="background:#f6c453"></span>
+        <strong id="bannerTitle">太阳总览 · 全部 Agent</strong>
+        <span id="bannerTag" class="focus-banner-tag tabular-nums">--</span>
+      </div>
+
+      <div id="cardsLayer" class="cards-layer" aria-live="polite"></div>
+      <canvas id="canvas" class="pet-canvas" aria-label="墨团太阳系星系画布"></canvas>
+      <div id="stateOverlay" class="state-overlay hidden"></div>
+
+      <!-- Accessible Quick Orbit Switcher (mirrors canvas Sun/Planet clicks) -->
+      <div id="orbitDock" class="orbit-dock" role="toolbar" aria-label="星系快捷切换"></div>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <script>
+    const LAYER_URLS = {
+      furBack: '/assets/pet/fur-back.png',
+      furLower: '/assets/pet/fur-lower.png',
+      furTopLeft: '/assets/pet/fur-top-left.png',
+      furTopRight: '/assets/pet/fur-top-right.png',
+      scarf: '/assets/pet/scarf.png',
+      body: '/assets/pet/body.png',
+      handLeft: '/assets/pet/hand-left.png',
+      handRight: '/assets/pet/hand-right.png',
+      footLeft: '/assets/pet/foot-left.png',
+      footRight: '/assets/pet/foot-right.png',
+      poseTired: '/assets/pet/pose-tired.png',
+      poseLow: '/assets/pet/pose-low.png',
+      poseWeak: '/assets/pet/pose-weak.png',
+      poseDepleted: '/assets/pet/pose-depleted.png'
+    };
+
+    const MOOD_LABELS = {
+      energetic: '能量充沛',
+      good: '状态良好',
+      tired: '开始疲惫',
+      low: '能量不足',
+      weak: '极度虚弱',
+      depleted: '能量耗尽',
+      confused: '待同步'
+    };
+
+    const images = {};
+    let imagesReady = false;
+    {
+      const entries = Object.entries(LAYER_URLS);
+      let n = 0;
+      for (const [k, url] of entries) {
+        const img = new Image();
+        img.onload = () => { images[k] = img; if (++n === entries.length) imagesReady = true; };
+        img.src = url + '?t=' + Date.now();
+      }
+    }
+
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const stage = document.getElementById('stage');
+    const cardsLayer = document.getElementById('cardsLayer');
+    const orbitDock = document.getElementById('orbitDock');
+    const stateOverlay = document.getElementById('stateOverlay');
+
+    const el = (id) => document.getElementById(id);
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+    const easeOutBack = (t) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
+
+    const st = {
+      scene: 'dual_active', // 'dual_active' | 'triple_active' | 'live' | 'unauth' | 'empty' | 'loading' | 'error'
+      strategy: 'min_active', // 'min_active' | 'last_active' | 'avg'
+      focusMode: 'all', // 'auto' | 'all' (Sun) | 'codex' | 'antigravity' | 'claude_code'
+      isOpen: true,
+      openProgress: 1,
+      openTarget: 1,
+      orbitAngle: 0.35,
+      orbitSpeedScale: 1,
+      hoverTarget: null, // 'sun' | 'pet' | provider string | null
+      liveSummary: null,
+      selectedAcc: {},
+      lastMs: performance.now(),
+      mouseX: -999,
+      mouseY: -999,
+      stars: Array.from({ length: 34 }, (_, i) => ({
+        x: Math.random(),
+        y: Math.random() * 0.72,
+        r: 0.7 + Math.random() * 1.5,
+        phase: Math.random() * Math.PI * 2,
+        color: i % 3 === 0 ? '#A78BFA' : (i % 3 === 1 ? '#65E6B5' : '#F8FAFC')
+      })),
+      hitNodes: [] // { id, kind, x, y, r }
+    };
+
+    function showToast(msg) {
+      const t = el('toast');
+      t.textContent = msg;
+      t.classList.remove('hidden');
+      clearTimeout(showToast._tm);
+      showToast._tm = setTimeout(() => t.classList.add('hidden'), 2000);
+    }
+
+    function mapMood(pct) {
+      if (pct === null || pct === undefined) return 'confused';
+      if (pct === 0) return 'depleted';
+      if (pct < 10) return 'weak';
+      if (pct < 30) return 'low';
+      if (pct < 50) return 'tired';
+      if (pct < 80) return 'good';
+      return 'energetic';
+    }
+
+    function barColor(pct) {
+      if (pct === null || pct === undefined) return '#64748B';
+      if (pct >= 70) return '#65E6B5';
+      if (pct >= 45) return '#F8D778';
+      if (pct >= 20) return '#FF9F5A';
+      return '#FF7979';
+    }
+
+    function formatReset(sec, elapsed) {
+      if (elapsed) return '已重置';
+      if (sec === null || sec === undefined) return '未设置';
+      if (sec <= 0) return '即将重置';
+      const d = Math.floor(sec / 86400);
+      const h = Math.floor((sec % 86400) / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      if (d > 0) return `${d}天 ${h}小时后`;
+      if (h > 0) return `${h}小时 ${m}分后`;
+      return `${Math.max(1, m)}分钟后`;
+    }
+
+    function calcAccountEffective(acc) {
+      // 规则：Antigravity 仅统计 Gemini 窗口（不计入 Claude 池）；有 5h 优先统计 5h，无 5h 统计 7d；
+      // 边界兜底：若 7d 周额已彻底归零 (0%)，无论 5h 是否重置均判 0%（平台硬拦截）
+      const w5 = acc.window5h ? acc.window5h.remainingPercent : null;
+      const w7 = acc.windowWeekly ? acc.windowWeekly.remainingPercent : null;
+      if (w7 === 0) return 0;
+      if (w5 !== null && w5 !== undefined) return w5;
+      if (w7 !== null && w7 !== undefined) return w7;
+      return null;
+    }
+
+    function getScenarioPlanets() {
+      const now = Date.now();
+      if (st.scene === 'empty' || st.scene === 'loading' || st.scene === 'error') return [];
+      if (st.scene === 'unauth') {
+        return [
+          {
+            provider: 'codex', label: 'Codex', color: '#65E6B5', accent: '#10B981',
+            isActiveNow: false, lastActiveSecAgo: null, activeRemainingPercent: null,
+            accounts: [{ id: 'cx-u', name: '未登录 Codex', planLabel: '未授权', statusText: '待登录', window5h: null, windowWeekly: null }]
+          },
+          {
+            provider: 'antigravity', label: 'Antigravity', color: '#A78BFA', accent: '#6366F1', hasRing: true,
+            isActiveNow: false, lastActiveSecAgo: null, activeRemainingPercent: null,
+            accounts: [{ id: 'ag-u', name: '未连接 agy CLI', planLabel: '未授权', statusText: '待同步', window5h: null, windowWeekly: null }]
+          }
+        ];
+      }
+      if (st.scene === 'live' && st.liveSummary?.petState?.planets) {
+        return st.liveSummary.petState.planets.map((p) => {
+          const accs = p.accounts || [];
+          const activeAcc = accs.find((a) => a.id === p.activeAccountId) || accs[0];
+          const pct = activeAcc ? calcAccountEffective(activeAcc) : p.activeRemainingPercent;
+          return {
+            provider: p.provider,
+            label: p.label,
+            color: p.color,
+            accent: p.accent || p.color,
+            hasRing: p.provider === 'antigravity',
+            isActiveNow: p.provider === 'antigravity',
+            lastActiveSecAgo: p.provider === 'antigravity' ? 12 : 1860,
+            activeRemainingPercent: pct,
+            accounts: accs
+          };
+        });
+      }
+
+      const base = [
+        {
+          provider: 'codex',
+          label: 'Codex',
+          color: '#65E6B5',
+          accent: '#10B981',
+          isActiveNow: true,
+          lastActiveSecAgo: 18,
+          activeRemainingPercent: 81,
+          accounts: [
+            {
+              id: 'codex-main',
+              name: 'wa***26@gmail.com',
+              planLabel: 'PLUS',
+              statusText: '实时活跃',
+              window5h: { remainingPercent: 81, resetsInSec: 4920 },
+              windowWeekly: { remainingPercent: 5, resetsInSec: 248400 }
+            }
+          ]
+        },
+        {
+          provider: 'antigravity',
+          label: 'Antigravity',
+          color: '#A78BFA',
+          accent: '#6366F1',
+          hasRing: true,
+          isActiveNow: true,
+          lastActiveSecAgo: 6,
+          activeRemainingPercent: 15,
+          accounts: [
+            {
+              id: 'agy-1',
+              name: 'he***26@gmail.com',
+              planLabel: 'AI Pro',
+              statusText: 'CLI 实时',
+              window5h: { remainingPercent: 15, resetsInSec: 5040 },
+              windowWeekly: { remainingPercent: 38, resetsInSec: 554400 },
+              claude5h: { remainingPercent: 100, resetsInSec: null },
+              claudeWeekly: { remainingPercent: 50, resetsInSec: 568800 }
+            },
+            {
+              id: 'agy-2',
+              name: 'wa***26@gmail.com',
+              planLabel: 'AI Pro',
+              statusText: '快照同步',
+              window5h: { remainingPercent: 99, resetsInSec: 17400 },
+              windowWeekly: { remainingPercent: 99, resetsInSec: 210000 },
+              claude5h: { remainingPercent: 100, resetsInSec: null },
+              claudeWeekly: { remainingPercent: 82, resetsInSec: 380000 }
+            }
+          ]
+        }
+      ];
+
+      if (st.scene === 'triple_active') {
+        base.push({
+          provider: 'claude_code',
+          label: 'Claude Code',
+          color: '#FF8A65',
+          accent: '#EA580C',
+          isActiveNow: true,
+          lastActiveSecAgo: 42,
+          activeRemainingPercent: 68,
+          accounts: [
+            {
+              id: 'cc-main',
+              name: 'dev***01@work.io',
+              planLabel: 'MAX',
+              statusText: '本地日志',
+              window5h: { remainingPercent: 68, resetsInSec: 9400 },
+              windowWeekly: { remainingPercent: 74, resetsInSec: 412000 }
+            }
+          ]
+        });
+      }
+      return base;
+    }
+
+    function computePetEvaluation(planets) {
+      if (!planets.length) {
+        return { pct: null, mood: 'confused', sourceLabel: '无可用 Agent', color: '#94A3B8', modeTitle: '暂无连接', reason: '' };
+      }
+
+      // Single planet locked!
+      if (st.focusMode !== 'all' && st.focusMode !== 'auto') {
+        const target = planets.find((p) => p.provider === st.focusMode) || planets[0];
+        const pct = target.activeRemainingPercent;
+        return {
+          pct,
+          mood: mapMood(pct),
+          sourceLabel: target.label,
+          color: target.color,
+          modeTitle: `单星锁定 · ${target.label}`,
+          reason: pct !== null ? `${target.label} 有效剩余 ${pct}%` : '未同步'
+        };
+      }
+
+      // Sun (All) or Auto
+      const pool = st.focusMode === 'auto'
+        ? (planets.filter((p) => p.isActiveNow).length ? planets.filter((p) => p.isActiveNow) : planets)
+        : planets;
+      const synced = pool.filter((p) => p.activeRemainingPercent !== null);
+      if (!synced.length) {
+        return { pct: null, mood: 'confused', sourceLabel: '全部待同步', color: '#f6c453', modeTitle: '太阳总览 · 待同步', reason: '等待授权连接' };
+      }
+
+      let pct = null, driver = synced[0], reason = '';
+      if (st.strategy === 'min_active') {
+        const sorted = [...synced].sort((a, b) => a.activeRemainingPercent - b.activeRemainingPercent);
+        driver = sorted[0];
+        pct = driver.activeRemainingPercent;
+        reason = `短板来自 ${driver.label} (${pct}%)`;
+      } else if (st.strategy === 'last_active') {
+        const sorted = [...synced].sort((a, b) => (a.lastActiveSecAgo ?? 999999) - (b.lastActiveSecAgo ?? 999999));
+        driver = sorted[0];
+        pct = driver.activeRemainingPercent;
+        reason = `最近交互 ${driver.label} (${pct}%)`;
+      } else {
+        pct = Math.round(synced.reduce((s, p) => s + p.activeRemainingPercent, 0) / synced.length);
+        reason = `${synced.length} 平台均值 ${pct}%`;
+      }
+
+      const prefix = st.focusMode === 'auto' ? '自动追踪' : '太阳总览';
+      return {
+        pct,
+        mood: mapMood(pct),
+        sourceLabel: st.focusMode === 'all' ? `全部 (${synced.length})` : driver.label,
+        color: st.focusMode === 'all' ? '#f6c453' : driver.color,
+        modeTitle: `${prefix} · ${st.focusMode === 'all' ? `全部 ${planets.length} 个 Agent` : driver.label}`,
+        reason,
+        driverColor: driver.color
+      };
+    }
+
+    function updateChrome() {
+      const planets = getScenarioPlanets();
+      const ev = computePetEvaluation(planets);
+
+      // Header badge
+      el('statusDot').style.background = ev.color;
+      el('statusText').textContent = `${MOOD_LABELS[ev.mood]}${ev.pct !== null ? ' ' + ev.pct + '%' : ''}`;
+      el('toggleGalaxyBtn').textContent = st.isOpen ? '收起星系' : '展开星系';
+
+      // Focus banner
+      el('bannerDot').style.background = ev.color;
+      el('bannerTitle').textContent = ev.modeTitle;
+      el('bannerTag').textContent = ev.reason || MOOD_LABELS[ev.mood];
+      el('focusBanner').classList.toggle('hidden', !st.isOpen || st.scene === 'loading' || st.scene === 'error' || st.scene === 'empty');
+
+      // State overlay (loading / error / empty)
+      if (st.scene === 'loading') {
+        stateOverlay.classList.remove('hidden');
+        stateOverlay.innerHTML = `<div class="state-box"><h3>正在读取本机 Agent 配额...</h3></div>`;
+      } else if (st.scene === 'error') {
+        stateOverlay.classList.remove('hidden');
+        stateOverlay.innerHTML = `<div class="state-box"><h3>本地采集服务暂不可达</h3><button class="btn" id="retryBtn" type="button">重新连接</button></div>`;
+        el('retryBtn')?.addEventListener('click', () => { setScene('dual_active'); });
+      } else if (st.scene === 'empty') {
+        stateOverlay.classList.remove('hidden');
+        stateOverlay.innerHTML = `<div class="state-box"><h3>尚未添加任何 Agent 账号</h3><button class="btn" id="restoreBtn" type="button">接入默认 Agent</button></div>`;
+        el('restoreBtn')?.addEventListener('click', () => { setScene('dual_active'); });
+      } else {
+        stateOverlay.classList.add('hidden');
+        stateOverlay.innerHTML = '';
+      }
+
+      // Quick dock
+      if (!planets.length) {
+        orbitDock.classList.add('hidden');
+      } else {
+        orbitDock.classList.remove('hidden');
+        const chips = [
+          `<button class="dock-chip ${st.focusMode === 'auto' ? 'active' : ''}" data-focus="auto" type="button"><span class="dock-dot" style="background:#38bdf8"></span>自动追踪</button>`,
+          `<button class="dock-chip ${st.focusMode === 'all' ? 'active' : ''}" data-focus="all" type="button"><span class="dock-dot" style="background:#f6c453"></span>☀ 全部 (${planets.length})</button>`,
+          ...planets.map((p) => {
+            const pctStr = p.activeRemainingPercent !== null ? ` ${p.activeRemainingPercent}%` : '';
+            return `<button class="dock-chip ${st.focusMode === p.provider ? 'active' : ''}" data-focus="${p.provider}" type="button"><span class="dock-dot" style="background:${p.color}"></span>${p.label}<span class="tabular-nums" style="opacity:.8">${pctStr}</span></button>`;
+          })
+        ];
+        orbitDock.innerHTML = chips.join('');
+        orbitDock.querySelectorAll('.dock-chip').forEach((btn) => {
+          btn.addEventListener('click', () => selectFocus(btn.dataset.focus));
+        });
+      }
+
+      renderCards(planets);
+    }
+
+    function selectFocus(mode) {
+      st.focusMode = mode;
+      if (!st.isOpen) { st.isOpen = true; st.openTarget = 1; }
+      updateChrome();
+      if (mode === 'all') showToast('中心太阳：显示全部 Agent 状态');
+      else if (mode === 'auto') showToast('自动模式：追踪当前活跃 Agent');
+      else {
+        const p = getScenarioPlanets().find((x) => x.provider === mode);
+        if (p) showToast(`已锁定 ${p.label} · 剩余 ${p.activeRemainingPercent ?? '--'}%`);
+      }
+    }
+
+    function renderCards(planets) {
+      cardsLayer.innerHTML = '';
+      if (!st.isOpen || !planets.length) return;
+
+      const visiblePlanets = (st.focusMode !== 'all' && st.focusMode !== 'auto')
+        ? planets.filter((p) => p.provider === st.focusMode)
+        : planets;
+
+      const rect = stage.getBoundingClientRect();
+      const isMobile = rect.width < 768;
+
+      visiblePlanets.forEach((p, idx) => {
+        const accs = p.accounts || [];
+        const selId = st.selectedAcc[p.provider] || accs[0]?.id;
+        const acc = accs.find((a) => a.id === selId) || accs[0];
+        if (!acc) return;
+
+        const card = document.createElement('div');
+        const isLocked = st.focusMode === p.provider;
+        card.className = `planet-card visible ${isLocked ? 'is-selected' : ''}`;
+
+        const meter = (label, win) => {
+          const pct = win ? win.remainingPercent : null;
+          const col = barColor(pct);
+          return `
+            <div class="pc-meter">
+              <div class="pc-row">
+                <span class="pc-lbl">${label}</span>
+                <div class="pc-track"><div class="pc-fill" style="width:${pct ?? 0}%;background:${col}"></div></div>
+                <span class="pc-pct tabular-nums" style="color:${pct !== null && pct <= 20 ? '#ff7979' : '#f5f5f7'}">${pct !== null ? pct + '%' : '--'}</span>
+              </div>
+              <div class="pc-sub tabular-nums">重置：${win ? formatReset(win.resetsInSec, win.resetElapsed) : '待同步'}</div>
+            </div>
+          `;
+        };
+
+        const isAgy = p.provider === 'antigravity';
+        const tabsHtml = accs.length > 1
+          ? `<div class="pc-tabs">${accs.map((a) => `<button type="button" class="pc-tab ${a.id === acc.id ? 'active' : ''}" data-p="${p.provider}" data-a="${a.id}">${a.name}</button>`).join('')}</div>`
+          : '';
+
+        card.innerHTML = `
+          <div class="pc-head">
+            <span class="pc-brand"><span class="pc-orb" style="background:${p.color};box-shadow:0 0 10px ${p.color}"></span>${p.label}</span>
+            <div class="pc-right-badges">
+              ${p.isActiveNow ? '<span class="pc-live">活跃</span>' : ''}
+              <span class="pc-plan">${acc.planLabel || ''}</span>
+            </div>
+          </div>
+          <div class="pc-email">${acc.name}</div>
+          ${tabsHtml}
+          ${meter(isAgy ? 'Gemini 5h' : '5h 额度', acc.window5h)}
+          ${meter(isAgy ? 'Gemini 7d' : '7d 周额', acc.windowWeekly)}
+          ${acc.claude5h ? meter('Claude 5h', acc.claude5h) : ''}
+          ${acc.claudeWeekly ? meter('Claude 7d', acc.claudeWeekly) : ''}
+          <div class="pc-foot">
+            <span>${acc.statusText || ''}</span>
+            <button type="button" class="pc-focus-btn" data-card-focus="${isLocked ? 'all' : p.provider}">
+              ${isLocked ? '☀ 查看全部' : '锁定此星'}
+            </button>
+          </div>
+        `;
+
+        cardsLayer.appendChild(card);
+      });
+
+      if (!isMobile) {
+        const cards = Array.from(cardsLayer.querySelectorAll('.planet-card'));
+        const cx = rect.width * 0.5;
+        const cy = clamp(rect.height * 0.48, 170, rect.height - 190);
+        if (cards.length === 1) {
+          cards[0].style.left = `${clamp(cx + 310, 140, rect.width - 140)}px`;
+          cards[0].style.top = `${cy}px`;
+        } else if (cards.length === 2) {
+          cards[0].style.left = `${clamp(cx - 320, 138, rect.width - 138)}px`;
+          cards[0].style.top = `${cy}px`;
+          cards[1].style.left = `${clamp(cx + 320, 138, rect.width - 138)}px`;
+          cards[1].style.top = `${cy}px`;
+        } else if (cards.length >= 3) {
+          // Put the tallest card on the right column, stack remaining shorter cards cleanly on the left with zero overlap!
+          const indexed = cards.map((c, i) => ({ c, h: c.offsetHeight || 200, i }));
+          const sortedByH = [...indexed].sort((a, b) => b.h - a.h);
+          const rightCard = sortedByH[0];
+          const leftCards = indexed.filter((x) => x !== rightCard);
+
+          rightCard.c.style.left = `${clamp(cx + 335, 138, rect.width - 138)}px`;
+          rightCard.c.style.top = `${clamp(cy, rightCard.h * 0.5 + 58, rect.height - rightCard.h * 0.5 - 68)}px`;
+
+          const gap = 14;
+          const totalH = leftCards.reduce((s, x) => s + x.h, 0) + gap * (leftCards.length - 1);
+          let curTop = clamp(cy - totalH * 0.5, 58, Math.max(58, rect.height - totalH - 68));
+          const leftX = clamp(cx - 335, 138, rect.width - 138);
+          for (const lc of leftCards) {
+            lc.c.style.left = `${leftX}px`;
+            lc.c.style.top = `${curTop + lc.h * 0.5}px`;
+            curTop += lc.h + gap;
+          }
+        }
+      }
+
+      cardsLayer.querySelectorAll('.pc-tab').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          st.selectedAcc[btn.dataset.p] = btn.dataset.a;
+          renderCards(planets);
+        });
+      });
+      cardsLayer.querySelectorAll('.pc-focus-btn').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          selectFocus(btn.dataset.cardFocus);
+        });
+      });
+    }
+
+    function resize() {
+      const r = stage.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.max(1, Math.round(r.width * dpr));
+      canvas.height = Math.max(1, Math.round(r.height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      renderCards(getScenarioPlanets());
+    }
+
+    function drawPet(cx, cy, S, mood, op, t, driverColor) {
+      const k = S / 512;
+      const stage2 = clamp((op - 0.12) / 0.30, 0, 1);
+      const partEase = easeOutBack(stage2);
+      const breath = Math.sin(t * (mood === 'energetic' ? 3.2 : 2.0));
+      const sx = 1 + breath * 0.026;
+      const sy = 1 - breath * 0.026;
+
+      // Shadow
+      ctx.save();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + S * 0.43, S * 0.34, S * 0.06, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(sx, sy);
+
+      const spr = (img, ox = 0, oy = 0, rot = 0, px = 256, py = 256) => {
+        if (!img) return;
+        ctx.save();
+        ctx.translate((px - 256 + ox) * k, (py - 256 + oy) * k);
+        ctx.rotate(rot);
+        ctx.drawImage(img, -px * k, -py * k, 512 * k, 512 * k);
+        ctx.restore();
+      };
+
+      // When closed, show dedicated low-battery poses directly; when open, rig opens head!
+      if (stage2 < 0.08 && (mood === 'tired' || mood === 'low' || mood === 'weak' || mood === 'depleted')) {
+        const map = { tired: images.poseTired, low: images.poseLow, weak: images.poseWeak, depleted: images.poseDepleted };
+        spr(map[mood], 0, 0, 0, 256, 468);
+        ctx.restore();
+        return;
+      }
+
+      spr(images.footLeft, 0, 0, 0, 200, 470);
+      spr(images.footRight, 0, 0, 0, 315, 470);
+      spr(images.body);
+      spr(images.furBack, 0, 0, 0, 256, 220);
+
+      if (stage2 > 0.02) {
+        const neb = ctx.createRadialGradient(0, -108 * k, 4 * k, 0, -108 * k, 134 * k);
+        neb.addColorStop(0, 'rgba(254, 240, 138, 0.85)');
+        neb.addColorStop(0.35, 'rgba(167, 139, 250, 0.65)');
+        neb.addColorStop(1, 'rgba(17, 19, 29, 0)');
+        ctx.save();
+        ctx.globalAlpha = easeOutCubic(stage2);
+        ctx.fillStyle = neb;
+        ctx.beginPath(); ctx.arc(0, -108 * k, 134 * k, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+
+      spr(images.furLower, 0, 0, 0, 256, 230);
+      spr(images.furTopLeft, -partEase * 18, 0, -partEase * 0.50, 168, 196);
+      spr(images.furTopRight, partEase * 18, 0, partEase * 0.50, 344, 196);
+
+      const hRot = lerp(Math.sin(t * 2.4) * 0.16, 1.48, partEase);
+      const hY = -partEase * 44;
+      spr(images.handLeft, 0, hY, hRot, 166, 392);
+      spr(images.handRight, 0, hY, -hRot, 348, 392);
+      spr(images.scarf, 0, 0, Math.sin(t * 2) * 0.03, 256, 370);
+
+      // Driver warning light on scarf
+      if (driverColor && (mood === 'weak' || mood === 'depleted' || mood === 'low')) {
+        const pulse = 0.55 + 0.45 * Math.sin(t * 4.5);
+        const dg = ctx.createRadialGradient(0, 126 * k, 2 * k, 0, 126 * k, 24 * k);
+        dg.addColorStop(0, driverColor);
+        dg.addColorStop(1, driverColor + '00');
+        ctx.save();
+        ctx.globalAlpha = pulse;
+        ctx.fillStyle = dg;
+        ctx.beginPath(); ctx.arc(0, 126 * k, 24 * k, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.beginPath(); ctx.arc(0, 126 * k, 4.5 * k, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+
+      // Eyes reflect current mood even when galaxy is open!
+      const lookY = stage2 > 0.1 ? -16 * k : 0;
+      const drawEye = (ex, ey, rx, ry, isLeft) => {
+        ctx.save();
+        ctx.beginPath(); ctx.ellipse(ex, ey, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fillStyle = '#FBF9F1'; ctx.fill(); ctx.clip();
+        if (mood === 'depleted') {
+          ctx.fillStyle = '#0D0B10'; ctx.fillRect(ex - rx - 4, ey - ry - 4, rx * 2 + 8, ry * 2 + 8);
+          ctx.strokeStyle = '#FBF9F1'; ctx.lineWidth = Math.max(2, 6 * k); ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.moveTo(ex - rx * 0.48, ey + 4 * k); ctx.quadraticCurveTo(ex, ey + ry * 0.34, ex + rx * 0.48, ey + 4 * k); ctx.stroke();
+        } else {
+          const pr = (mood === 'weak' ? 8 : 11.5) * k;
+          ctx.fillStyle = '#0F0E14';
+          ctx.beginPath(); ctx.arc(ex, ey + lookY, pr, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath(); ctx.arc(ex - pr * 0.34, ey + lookY - pr * 0.34, 3.6 * k, 0, Math.PI * 2); ctx.fill();
+          if (mood === 'tired' || mood === 'weak') {
+            ctx.fillStyle = '#0D0B10';
+            ctx.fillRect(ex - rx - 4, ey - ry - 4, rx * 2 + 8, ry * (mood === 'weak' ? 1.1 : 0.72));
+          } else if (mood === 'low') {
+            ctx.fillStyle = '#0D0B10';
+            ctx.beginPath();
+            ctx.moveTo(ex - rx - 4, ey - ry - 4);
+            ctx.lineTo(ex + rx + 4, ey - ry - 4);
+            ctx.lineTo(isLeft ? ex - rx - 4 : ex + rx + 4, ey - ry * 0.1);
+            ctx.closePath(); ctx.fill();
+          }
+        }
+        ctx.restore();
+      };
+      drawEye((199 - 256) * k, (230 - 256) * k, 52 * k, 57 * k, true);
+      drawEye((314 - 256) * k, (233 - 256) * k, 53 * k, 54 * k, false);
+
+      // Mouth
+      const my = (264 - 256) * k;
+      ctx.strokeStyle = '#FBF9F1'; ctx.lineWidth = Math.max(1.6, 3.6 * k); ctx.lineCap = 'round';
+      ctx.beginPath();
+      if (mood === 'energetic') {
+        ctx.arc(0, my - 2 * k, 13 * k, 0.15 * Math.PI, 0.85 * Math.PI);
+      } else if (mood === 'weak' || mood === 'low') {
+        ctx.moveTo(-12 * k, my + 12 * k); ctx.quadraticCurveTo(0, my + 2 * k, 12 * k, my + 12 * k);
+      } else {
+        ctx.moveTo(-10 * k, my + 15 * k); ctx.quadraticCurveTo(0, my - 8 * k, 10 * k, my + 15 * k);
+      }
+      ctx.stroke();
+
+      if (mood === 'confused') {
+        ctx.font = `700 ${Math.round(48 * k)}px "Segoe UI", sans-serif`;
+        ctx.fillStyle = '#F8D778'; ctx.textAlign = 'center';
+        ctx.fillText('?', 0, -236 * k);
+      }
+
+      ctx.restore();
+    }
+
+    function render(nowMs) {
+      const dt = Math.min(0.05, (nowMs - st.lastMs) / 1000);
+      st.lastMs = nowMs;
+      const t = nowMs / 1000;
+      const r = stage.getBoundingClientRect();
+      ctx.clearRect(0, 0, r.width, r.height);
+      if (!imagesReady) { requestAnimationFrame(render); return; }
+
+      const isMobile = r.width < 768;
+      const planets = getScenarioPlanets();
+      const ev = computePetEvaluation(planets);
+
+      // Open animation
+      if (st.openTarget !== st.openProgress) {
+        const step = dt / (st.openTarget === 1 ? 0.62 : 0.36);
+        st.openProgress = st.openTarget === 1 ? Math.min(1, st.openProgress + step) : Math.max(0, st.openProgress - step);
+      }
+      const op = st.openProgress;
+      const stage3 = clamp((op - 0.25) / 0.65, 0, 1);
+
+      // Ambient stars
+      const isDark = (document.documentElement.getAttribute('data-theme') || 'dark') === 'dark';
+      if (isDark) {
+        for (const s of st.stars) {
+          const a = 0.22 + 0.55 * Math.abs(Math.sin(t * 1.4 + s.phase));
+          ctx.fillStyle = s.color;
+          ctx.globalAlpha = a * 0.6;
+          ctx.beginPath(); ctx.arc(s.x * r.width, s.y * r.height, s.r, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      const S = isMobile ? 86 : 148;
+      const petX = r.width * 0.5;
+      const petY = isMobile ? 202 : Math.min(r.height - 128, r.height * 0.72);
+      const sunX = petX;
+      const sunY = isMobile ? 102 : petY - 168;
+
+      // Smoothly pause orbit when hovering over any planet or the sun so clicking is effortless!
+      const hoveringSolar = st.hoverTarget && st.hoverTarget !== 'pet';
+      const wantSpeed = hoveringSolar ? 0 : 1;
+      st.orbitSpeedScale += (wantSpeed - st.orbitSpeedScale) * Math.min(1, dt * 8);
+      st.orbitAngle += dt * 0.26 * st.orbitSpeedScale;
+
+      st.hitNodes = [{ id: 'pet', kind: 'pet', x: petX, y: petY, r: S * 0.54 }];
+
+      // Solar System Orbiting Planets (Stage 3)
+      if (stage3 > 0.01 && planets.length > 0) {
+        const gAlpha = easeOutCubic(stage3);
+        const rxBase = isMobile ? Math.min(r.width * 0.34, 122) : 146;
+        const ryBase = isMobile ? 32 : 56;
+        const tilt = -0.14;
+
+        // Draw tilted elliptical orbit ring(s)
+        ctx.save();
+        ctx.translate(sunX, sunY);
+        ctx.rotate(tilt);
+        ctx.globalAlpha = gAlpha * (isDark ? 0.34 : 0.42);
+        ctx.strokeStyle = isDark ? 'rgba(203, 213, 225, 0.55)' : 'rgba(71, 85, 105, 0.45)';
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([4, 6]);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rxBase, ryBase, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        // Compute 3D depth-sorted draw list (planets behind sun -> sun -> planets in front of sun)
+        const sunSelected = st.focusMode === 'all' || st.focusMode === 'auto';
+        const items = planets.map((p, idx) => {
+          const baseAng = st.orbitAngle + (idx * Math.PI * 2) / planets.length;
+          const lx = Math.cos(baseAng) * rxBase;
+          const ly = Math.sin(baseAng) * ryBase;
+          const wx = sunX + (lx * Math.cos(tilt) - ly * Math.sin(tilt)) * easeOutBack(stage3);
+          const wy = sunY + (lx * Math.sin(tilt) + ly * Math.cos(tilt)) * easeOutBack(stage3);
+          const depth = Math.sin(baseAng); // -1 back .. +1 front
+          return { kind: 'planet', planet: p, x: wx, y: wy, depth, baseAng };
+        });
+
+        const sunNode = { kind: 'sun', x: sunX, y: sunY, depth: 0 };
+        const drawList = [...items, sunNode].sort((a, b) => a.depth - b.depth);
+
+        for (const node of drawList) {
+          if (node.kind === 'sun') {
+            const isHover = st.hoverTarget === 'sun';
+            const sunR = (isMobile ? 20 : 25) * (isHover ? 1.12 : 1) * easeOutBack(stage3);
+            ctx.save();
+            ctx.globalAlpha = gAlpha;
+
+            // Corona glow
+            const corona = ctx.createRadialGradient(sunX, sunY, sunR * 0.25, sunX, sunY, sunR * 2.9);
+            corona.addColorStop(0, 'rgba(254, 240, 138, 0.92)');
+            corona.addColorStop(0.4, 'rgba(246, 196, 83, 0.48)');
+            corona.addColorStop(0.72, 'rgba(167, 139, 250, 0.16)');
+            corona.addColorStop(1, 'rgba(246, 196, 83, 0)');
+            ctx.fillStyle = corona;
+            ctx.beginPath(); ctx.arc(sunX, sunY, sunR * 2.9, 0, Math.PI * 2); ctx.fill();
+
+            // Sun selection halo
+            if (sunSelected || isHover) {
+              ctx.strokeStyle = sunSelected ? 'rgba(254, 240, 138, 0.92)' : 'rgba(255, 255, 255, 0.55)';
+              ctx.lineWidth = sunSelected ? 2.2 : 1.4;
+              ctx.beginPath();
+              ctx.arc(sunX, sunY, sunR + 7 + Math.sin(t * 3.4) * 1.6, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+
+            // Sun sphere
+            const grad = ctx.createRadialGradient(sunX - sunR * 0.3, sunY - sunR * 0.3, sunR * 0.1, sunX, sunY, sunR);
+            grad.addColorStop(0, '#FFFBEB');
+            grad.addColorStop(0.45, '#FCD34D');
+            grad.addColorStop(1, '#F59E0B');
+            ctx.fillStyle = grad;
+            ctx.beginPath(); ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2); ctx.fill();
+
+            // High-contrast label pill under sun
+            const sunLbl = st.focusMode === 'auto' ? '自动总控' : '全部总览';
+            ctx.font = `600 ${isMobile ? 10 : 11}px "Segoe UI", "PingFang SC", sans-serif`;
+            const stw = ctx.measureText(sunLbl).width;
+            const sby = sunY + sunR + 15;
+            ctx.fillStyle = isDark ? 'rgba(20, 17, 10, 0.78)' : 'rgba(255, 251, 235, 0.94)';
+            ctx.beginPath();
+            ctx.roundRect(sunX - stw * 0.5 - 7, sby - 9, stw + 14, 18, 9);
+            ctx.fill();
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = isDark ? '#FEF3C7' : '#92400E';
+            ctx.fillText(sunLbl, sunX, sby);
+            ctx.restore();
+
+            st.hitNodes.push({ id: 'sun', kind: 'sun', x: sunX, y: sunY, r: sunR + 10 });
+          } else {
+            const p = node.planet;
+            const isSelected = st.focusMode === p.provider;
+            const isDimmed = (st.focusMode !== 'all' && st.focusMode !== 'auto' && !isSelected);
+            const isHover = st.hoverTarget === p.provider;
+            const depthScale = lerp(0.84, 1.14, (node.depth + 1) * 0.5);
+            const pR = (isMobile ? 14 : 16.5) * depthScale * (isSelected ? 1.18 : (isHover ? 1.12 : 1));
+            const rem = p.activeRemainingPercent;
+
+            ctx.save();
+            ctx.globalAlpha = gAlpha * (isDimmed ? 0.42 : 1);
+
+            // Tether beam when selected
+            if (isSelected) {
+              ctx.strokeStyle = p.color + '88';
+              ctx.lineWidth = 1.6;
+              ctx.beginPath(); ctx.moveTo(sunX, sunY); ctx.lineTo(node.x, node.y); ctx.stroke();
+            }
+
+            // Active signal pulse ring
+            if (p.isActiveNow) {
+              const pulse = (t * 0.75) % 1;
+              ctx.strokeStyle = p.color;
+              ctx.globalAlpha = gAlpha * (1 - pulse) * (isDimmed ? 0.25 : 0.65);
+              ctx.lineWidth = 1.5;
+              ctx.beginPath(); ctx.arc(node.x, node.y, pR + 4 + pulse * 14, 0, Math.PI * 2); ctx.stroke();
+              ctx.globalAlpha = gAlpha * (isDimmed ? 0.42 : 1);
+            }
+
+            // Glow halo
+            const halo = ctx.createRadialGradient(node.x, node.y, pR * 0.2, node.x, node.y, pR * 2.3);
+            halo.addColorStop(0, p.color + 'AA');
+            halo.addColorStop(1, p.color + '00');
+            ctx.fillStyle = halo;
+            ctx.beginPath(); ctx.arc(node.x, node.y, pR * 2.3, 0, Math.PI * 2); ctx.fill();
+
+            // Low-quota warning arc
+            if (rem !== null && rem <= 20) {
+              ctx.strokeStyle = '#FF7979';
+              ctx.lineWidth = 2;
+              ctx.beginPath(); ctx.arc(node.x, node.y, pR + 4.5, 0, Math.PI * 2); ctx.stroke();
+            }
+
+            // Selection ring
+            if (isSelected || isHover) {
+              ctx.strokeStyle = '#FFFFFF';
+              ctx.lineWidth = isSelected ? 2.2 : 1.3;
+              ctx.beginPath(); ctx.arc(node.x, node.y, pR + 7.5, 0, Math.PI * 2); ctx.stroke();
+            }
+
+            // Planet sphere
+            const og = ctx.createRadialGradient(node.x - pR * 0.32, node.y - pR * 0.32, pR * 0.1, node.x, node.y, pR);
+            og.addColorStop(0, '#FFFFFF');
+            og.addColorStop(0.38, p.color);
+            og.addColorStop(1, p.accent || p.color);
+            ctx.fillStyle = og;
+            ctx.beginPath(); ctx.arc(node.x, node.y, pR, 0, Math.PI * 2); ctx.fill();
+
+            // Planetary ring for Antigravity
+            if (p.hasRing) {
+              ctx.strokeStyle = 'rgba(221, 214, 254, 0.85)';
+              ctx.lineWidth = 1.9;
+              ctx.beginPath();
+              ctx.ellipse(node.x, node.y, pR * 1.68, pR * 0.46, -0.30, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+
+            // Compact planet pill label
+            const labelTxt = `${p.label}${rem !== null ? ' ' + rem + '%' : ''}`;
+            ctx.font = `600 ${isMobile ? 10 : 11}px "Segoe UI", "PingFang SC", sans-serif`;
+            const tw = ctx.measureText(labelTxt).width;
+            const bx = node.x, by = node.y + pR + 14;
+            ctx.fillStyle = isDark ? 'rgba(15, 18, 29, 0.82)' : 'rgba(255, 255, 255, 0.90)';
+            ctx.beginPath();
+            ctx.roundRect(bx - tw * 0.5 - 7, by - 9, tw + 14, 18, 9);
+            ctx.fill();
+            ctx.fillStyle = (rem !== null && rem <= 20) ? '#FF7979' : (isDark ? '#F5F5F7' : '#121521');
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(labelTxt, bx, by);
+            ctx.restore();
+
+            st.hitNodes.push({ id: p.provider, kind: 'planet', x: node.x, y: node.y, r: pR + 12 });
+          }
+        }
+      }
+
+      // Draw Pet below Solar System
+      drawPet(petX, petY, S, ev.mood, op, t, ev.driverColor || ev.color);
+
+      requestAnimationFrame(render);
+    }
+
+    function pickHit(x, y) {
+      for (let i = st.hitNodes.length - 1; i >= 0; i--) {
+        const n = st.hitNodes[i];
+        if (Math.hypot(x - n.x, y - n.y) <= n.r) return n;
+      }
+      return null;
+    }
+
+    canvas.addEventListener('pointermove', (e) => {
+      const r = stage.getBoundingClientRect();
+      st.mouseX = e.clientX - r.left;
+      st.mouseY = e.clientY - r.top;
+      const hit = pickHit(st.mouseX, st.mouseY);
+      st.hoverTarget = hit ? hit.id : null;
+      canvas.style.cursor = hit ? 'pointer' : 'default';
+    });
+
+    canvas.addEventListener('pointerleave', () => { st.hoverTarget = null; });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      const r = stage.getBoundingClientRect();
+      const hit = pickHit(e.clientX - r.left, e.clientY - r.top);
+      if (!hit) return;
+      if (hit.kind === 'pet') {
+        st.isOpen = !st.isOpen;
+        st.openTarget = st.isOpen ? 1 : 0;
+        updateChrome();
+      } else if (hit.kind === 'sun') {
+        selectFocus('all');
+      } else if (hit.kind === 'planet') {
+        selectFocus(hit.id);
+      }
+    });
+
+    async function fetchLive(silent = true) {
+      try {
+        const res = await fetch(`/api/summary?t=${Date.now()}`);
+        if (!res.ok) throw new Error('offline');
+        st.liveSummary = await res.json();
+        updateChrome();
+        if (!silent) showToast('已同步本机最新配额');
+      } catch {
+        if (!silent) showToast('本地服务暂未响应');
+      }
+    }
+
+    function setScene(scene) {
+      st.scene = scene;
+      document.querySelectorAll('#scenarioPills .pill').forEach((b) => b.classList.toggle('active', b.dataset.scene === scene));
+      if (scene === 'live') fetchLive(true);
+      if (st.focusMode !== 'all' && st.focusMode !== 'auto') {
+        const exists = getScenarioPlanets().some((p) => p.provider === st.focusMode);
+        if (!exists) st.focusMode = 'all';
+      }
+      updateChrome();
+    }
+
+    document.querySelectorAll('#scenarioPills .pill').forEach((btn) => {
+      btn.addEventListener('click', () => setScene(btn.dataset.scene));
+    });
+    document.querySelectorAll('#strategyPills .pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        st.strategy = btn.dataset.strat;
+        document.querySelectorAll('#strategyPills .pill').forEach((b) => b.classList.toggle('active', b === btn));
+        updateChrome();
+      });
+    });
+
+    el('toggleGalaxyBtn').addEventListener('click', () => {
+      st.isOpen = !st.isOpen;
+      st.openTarget = st.isOpen ? 1 : 0;
+      updateChrome();
+    });
+    el('refreshBtn').addEventListener('click', () => fetchLive(false));
+    el('themeBtn').addEventListener('click', () => {
+      const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+      const next = cur === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      el('themeBtn').textContent = next === 'dark' ? '☀' : '☾';
+    });
+    el('infoBtn').addEventListener('click', (e) => { e.stopPropagation(); el('infoPop').classList.toggle('hidden'); });
+    el('infoClose').addEventListener('click', () => el('infoPop').classList.add('hidden'));
+    document.addEventListener('click', (e) => {
+      if (!el('infoPop').contains(e.target) && e.target !== el('infoBtn')) el('infoPop').classList.add('hidden');
+    });
+    el('stripCollapse').addEventListener('click', () => { el('ctrlStrip').classList.add('hidden'); el('stripRestore').classList.remove('hidden'); });
+    el('stripRestore').addEventListener('click', () => { el('ctrlStrip').classList.remove('hidden'); el('stripRestore').classList.add('hidden'); });
+
+    window.addEventListener('resize', resize);
+    resize();
+    fetchLive(true);
+    updateChrome();
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>

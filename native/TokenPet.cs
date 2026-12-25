@@ -35,6 +35,7 @@ namespace TokenPetApp
         public bool LowDisturb { get; set; }
         public bool RevealFull { get; set; }
         public string DockEdge { get; set; } // "none" | "left" | "right" | "top"
+        public string Skin { get; set; } // "orange" | "obsidian"
 
         public PetSavedState()
         {
@@ -44,6 +45,7 @@ namespace TokenPetApp
             LowDisturb = false;
             RevealFull = false;
             DockEdge = "none";
+            Skin = "orange";
         }
     }
 
@@ -146,12 +148,8 @@ namespace TokenPetApp
         private readonly Random _rng = new Random();
         private PetSavedState _state;
 
-        // 10 articulated layers + 4 dedicated low-battery poses (with articulated 40% & 20% hand layers!)
-        private BitmapSource _imgFurBack, _imgFurLower, _imgFurTopL, _imgFurTopR;
-        private BitmapSource _imgScarf, _imgBody, _imgHandL, _imgHandR, _imgFootL, _imgFootR;
-        private BitmapSource _poseTired, _poseTiredBody, _poseTiredHandL, _poseTiredHandR;
-        private BitmapSource _poseLow, _poseLowBody, _poseLowHandL, _poseLowHandR;
-        private BitmapSource _poseWeak, _poseDepleted;
+        // Dual Pixar 3D silk-fur skin packs ("orange" & "obsidian")
+        private readonly Dictionary<string, Dictionary<string, BitmapSource>> _skins = new Dictionary<string, Dictionary<string, BitmapSource>>();
 
         // Scene root (Background = null so empty Canvas never eats clicks!)
         private readonly Canvas _scene = new Canvas { Background = null };
@@ -169,7 +167,15 @@ namespace TokenPetApp
             Cursor = Cursors.Hand,
             Visibility = Visibility.Collapsed
         };
+        private readonly Canvas _solarHitHost = new Canvas { Background = null };
+        private readonly Dictionary<string, Ellipse> _solarHitEls = new Dictionary<string, Ellipse>();
         private readonly Canvas _cardsHost = new Canvas { Background = null };
+
+        // Solar System Orbit state
+        private double _orbitAngle = 0.35;
+        private double _orbitSpeedScale = 1.0;
+        private double _orbitDashPhase = 0.0;
+        private string _hoverSolarId;
 
         // Animation & physics state
         private readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -201,8 +207,8 @@ namespace TokenPetApp
         private double _nextIdleActSec = 9.0;
 
         // Organic Fluff-Poof Spring Morph (zero double-exposure ghosting!)
-        private string _morphCurPose = "rig";
-        private string _morphPrevPose = "rig";
+        private string _morphCurPose = "good";
+        private string _morphPrevPose = "good";
         private double _morphT = 1.0;
         private double _morphDur = 0.58;
         private AppleMenuWindow _appleMenu;
@@ -226,9 +232,16 @@ namespace TokenPetApp
         private double _lastCrownX = double.NaN;
         private int _lastCrownDir;
 
-        // Blink / sleep / recharge
+        // Blink / sleep / recharge / live gaze / saccades
         private double _blinkProg;
         private double _nextBlinkSec = 2.6;
+        private bool _doubleBlinkQueued;
+        private double _eyeLookX;
+        private double _eyeLookY;
+        private double _saccadeX;
+        private double _saccadeY;
+        private double _nextSaccadeSec = 1.4;
+        private string _morphKind = "spin";
         private double _peekTimer;
         private bool _rechargeActive;
         private double _rechargeT;
@@ -254,6 +267,7 @@ namespace TokenPetApp
             _assetsDir = assetsDir;
             _state = LoadState();
             if (string.IsNullOrEmpty(_state.DockEdge)) _state.DockEdge = "none";
+            if (_state.Skin != "orange" && _state.Skin != "obsidian") _state.Skin = "orange";
 
             Title = "墨团 Token Pet";
             WindowStyle = WindowStyle.None;
@@ -279,6 +293,7 @@ namespace TokenPetApp
             _visualHost = new VisualHost(_petVisual);
             _scene.Children.Add(_visualHost);
             _scene.Children.Add(_petHitArea);
+            _scene.Children.Add(_solarHitHost);
             _scene.Children.Add(_bubbleHit);
             _scene.Children.Add(_cardsHost);
             Content = _scene;
@@ -372,9 +387,9 @@ namespace TokenPetApp
             }
         }
 
-        private BitmapSource LoadPng(string file)
+        private BitmapSource LoadPng(string relPath)
         {
-            string full = System.IO.Path.Combine(_assetsDir, file);
+            string full = System.IO.Path.Combine(_assetsDir, relPath);
             if (!File.Exists(full)) return null;
             var bi = new BitmapImage();
             bi.BeginInit();
@@ -387,26 +402,50 @@ namespace TokenPetApp
 
         private void LoadSprites()
         {
-            _imgFurBack = LoadPng("fur-back.png");
-            _imgFurLower = LoadPng("fur-lower.png");
-            _imgFurTopL = LoadPng("fur-top-left.png");
-            _imgFurTopR = LoadPng("fur-top-right.png");
-            _imgScarf = LoadPng("scarf.png");
-            _imgBody = LoadPng("body.png");
-            _imgHandL = LoadPng("hand-left.png");
-            _imgHandR = LoadPng("hand-right.png");
-            _imgFootL = LoadPng("foot-left.png");
-            _imgFootR = LoadPng("foot-right.png");
-            _poseTired = LoadPng("pose-tired.png");
-            _poseTiredBody = LoadPng("pose-tired-body.png");
-            _poseTiredHandL = LoadPng("pose-tired-hand-l.png");
-            _poseTiredHandR = LoadPng("pose-tired-hand-r.png");
-            _poseLow = LoadPng("pose-low.png");
-            _poseLowBody = LoadPng("pose-low-body.png");
-            _poseLowHandL = LoadPng("pose-low-hand-l.png");
-            _poseLowHandR = LoadPng("pose-low-hand-r.png");
-            _poseWeak = LoadPng("pose-weak.png");
-            _poseDepleted = LoadPng("pose-depleted.png");
+            string[] skinNames = { "orange", "obsidian" };
+            var map = new Dictionary<string, string>
+            {
+                { "energetic", "pose-energetic.png" },
+                { "good", "pose-good.png" },
+                { "reading", "pose-read.png" },
+                { "tired", "pose-tired.png" },
+                { "low", "pose-low.png" },
+                { "weak", "pose-weak.png" },
+                { "depleted", "pose-depleted.png" },
+                { "handLeft", "hand-left.png" },
+                { "handRight", "hand-right.png" },
+                { "footLeft", "foot-left.png" },
+                { "footRight", "foot-right.png" },
+                { "energeticHandL", "energetic-hand-l.png" },
+                { "energeticHandR", "energetic-hand-r.png" },
+                { "energeticFootL", "energetic-foot-l.png" },
+                { "energeticFootR", "energetic-foot-r.png" },
+                { "lowFootL", "low-foot-l.png" },
+                { "lowFootR", "low-foot-r.png" },
+                { "brainLower", "brain-lower.png" },
+                { "brainTopLeft", "brain-top-left.png" },
+                { "brainTopRight", "brain-top-right.png" }
+            };
+            foreach (string sk in skinNames)
+            {
+                var dict = new Dictionary<string, BitmapSource>();
+                foreach (var kv in map)
+                    dict[kv.Key] = LoadPng(System.IO.Path.Combine("skins", sk, kv.Value));
+                _skins[sk] = dict;
+            }
+        }
+
+        private BitmapSource GetSkinSprite(string key)
+        {
+            string sk = (_state.Skin == "obsidian") ? "obsidian" : "orange";
+            Dictionary<string, BitmapSource> dict;
+            if (_skins.TryGetValue(sk, out dict))
+            {
+                BitmapSource bmp;
+                if (dict.TryGetValue(key, out bmp) && bmp != null) return bmp;
+                if (dict.TryGetValue("good", out bmp)) return bmp;
+            }
+            return null;
         }
 
         private Rect GetCurrentMonitorWorkAreaDip()
@@ -451,14 +490,13 @@ namespace TokenPetApp
             }
             else
             {
-                _winW = Math.Min(wa.Width - 12, Math.Max(820, S + 680));
-                _winH = Math.Min(wa.Height - 12, Math.Max(420, S + 270));
-                double minTopY = Math.Max(215, S * 1.30);
-                double minBotMargin = Math.Max(108, S * 0.72);
-                double minSideX = Math.Min(_winW * 0.5, 310);
+                _winW = Math.Min(wa.Width - 12, Math.Max(920, S + 760));
+                _winH = Math.Min(wa.Height - 12, Math.Max(560, S + 410));
+                double minTopY = Math.Max(268, S * 1.65);
+                double minBotMargin = Math.Max(92, S * 0.62);
 
                 _petCenterX = _winW * 0.5;
-                _petCenterY = Math.Min(_winH - minBotMargin, Math.Max(minTopY, _winH * 0.54));
+                _petCenterY = Math.Min(_winH - minBotMargin, Math.Max(minTopY, _winH * 0.72));
             }
 
             Width = _winW;
@@ -467,6 +505,8 @@ namespace TokenPetApp
             _scene.Height = _winH;
             _visualHost.Width = _winW;
             _visualHost.Height = _winH;
+            _solarHitHost.Width = _winW;
+            _solarHitHost.Height = _winH;
             _cardsHost.Width = _winW;
             _cardsHost.Height = _winH;
 
@@ -474,9 +514,9 @@ namespace TokenPetApp
             double newTop = _state.AnchorY - _petCenterY;
             if (expanded)
             {
-                double minTopY = Math.Max(215, S * 1.30);
-                double minBotMargin = Math.Max(108, S * 0.72);
-                double minSideX = Math.Min(_winW * 0.5, 310);
+                double minTopY = Math.Max(268, S * 1.65);
+                double minBotMargin = Math.Max(92, S * 0.62);
+                double minSideX = Math.Min(_winW * 0.5, 340);
                 newLeft = Clamp(newLeft, wa.Left + 4, wa.Right - _winW - 4);
                 newTop = Clamp(newTop, wa.Top + 4, wa.Bottom - _winH - 4);
                 _openOriginX = Clamp(_state.AnchorX - newLeft, 24, _winW - 24);
@@ -519,19 +559,99 @@ namespace TokenPetApp
             return ps != null && ps.ContainsKey("planets") ? ps["planets"] as ArrayList : null;
         }
 
+        private string CurrentFocusMode()
+        {
+            var ps = GetDict(_summary, "petState");
+            return GetStr(ps, "focusMode", "auto");
+        }
+
+        private string CurrentFocusTarget()
+        {
+            var ps = GetDict(_summary, "petState");
+            string t = GetStr(ps, "focusTarget", "");
+            if (!string.IsNullOrEmpty(t)) return t;
+            var pet = GetDict(_summary, "pet");
+            string fp = GetStr(pet, "focusProvider", "auto");
+            return fp == "lowest" ? "all" : fp;
+        }
+
+        private List<Dictionary<string, object>> VisibleGalaxyPlanets()
+        {
+            var list = new List<Dictionary<string, object>>();
+            var planets = CurrentPlanets();
+            if (planets == null) return list;
+
+            string fMode = CurrentFocusMode();
+            string fTarget = CurrentFocusTarget();
+            if (fMode == "planet")
+            {
+                foreach (var obj in planets)
+                {
+                    var d = obj as Dictionary<string, object>;
+                    if (d == null) continue;
+                    string pid = GetStr(d, "id", GetStr(d, "provider", ""));
+                    if (pid == fTarget) { list.Add(d); return list; }
+                }
+            }
+            foreach (var obj in planets)
+            {
+                var d = obj as Dictionary<string, object>;
+                if (d != null) list.Add(d);
+            }
+            return list;
+        }
+
+        private void ClearSolarHitTargets()
+        {
+            if (_solarHitHost.Children.Count > 0) _solarHitHost.Children.Clear();
+            if (_solarHitEls.Count > 0) _solarHitEls.Clear();
+            _hoverSolarId = null;
+        }
+
+        private void EnsureSolarHitTarget(string key, double cx, double cy, double radius)
+        {
+            Ellipse el;
+            if (!_solarHitEls.TryGetValue(key, out el))
+            {
+                el = new Ellipse
+                {
+                    Fill = new SolidColorBrush(Color.FromArgb(2, 0, 0, 0)),
+                    Cursor = Cursors.Hand,
+                    IsHitTestVisible = true
+                };
+                string capturedKey = key;
+                el.MouseEnter += (s, e) => { _hoverSolarId = capturedKey; };
+                el.MouseLeave += (s, e) => { if (_hoverSolarId == capturedKey) _hoverSolarId = null; };
+                el.MouseLeftButtonDown += (s, e) =>
+                {
+                    e.Handled = true;
+                    SetFocusProviderAsync(capturedKey == "sun" ? "all" : capturedKey);
+                };
+                _solarHitEls[key] = el;
+                _solarHitHost.Children.Add(el);
+            }
+            double d = Math.Max(20, radius * 2.0);
+            el.Width = d;
+            el.Height = d;
+            Canvas.SetLeft(el, cx - d * 0.5);
+            Canvas.SetTop(el, cy - d * 0.5);
+            el.Visibility = Visibility.Visible;
+        }
+
         private string DesiredPoseKey(string mood, double stage2)
         {
-            // When docked to screen edge, lock to the fixed edge-cling rig template across all quota states
-            if (_state.DockEdge != "none") return "rig";
-            if (stage2 >= 0.06 || _rechargeActive || _pettingEnergy > 0.35) return "rig";
+            if (_state.DockEdge != "none") return "good";
+            if (stage2 >= 0.06) return "brain";
+            if (_rechargeActive) return "energetic";
             if (_idleActName != "none")
             {
-                if (_idleActName == "shy_peek") return "tired";
+                if (_idleActName == "read_book") return "reading";
+                if (_idleActName == "shy_peek") return "low";
                 if (_idleActName == "sleep_bubble") return "depleted";
-                return "rig";
+                return "good";
             }
-            if (mood == "tired" || mood == "low" || mood == "weak" || mood == "depleted") return mood;
-            return "rig";
+            if (mood == "reading" || mood == "energetic" || mood == "tired" || mood == "low" || mood == "weak" || mood == "depleted") return mood;
+            return "good";
         }
 
         private void StartIdleAction(string forcedName)
@@ -542,11 +662,17 @@ namespace TokenPetApp
             string[] pool;
             if (!string.IsNullOrEmpty(forcedName)) pool = new[] { forcedName };
             else if (mood == "depleted")
-                pool = new[] { "sleep_bubble", "wave_hello", "curious_look", "shy_peek", "doze_nod", "stretch_yawn" };
-            else if (mood == "energetic" || mood == "good")
-                pool = new[] { "wave_hello", "curious_look", "fluff_shake", "happy_hop", "adjust_scarf", "chase_firefly", "shy_peek", "stretch_yawn" };
+                pool = new[] { "sleep_bubble" };
+            else if (mood == "weak")
+                return;
+            else if (mood == "tired")
+                pool = new[] { "stretch_yawn", "doze_nod" };
+            else if (mood == "low")
+                pool = new[] { "shy_peek", "adjust_scarf", "curious_look" };
+            else if (mood == "energetic" || mood == "good" || mood == "reading")
+                pool = new[] { "read_book", "wave_hello", "curious_look", "fluff_shake", "happy_hop", "adjust_scarf", "chase_firefly", "shy_peek", "stretch_yawn" };
             else
-                pool = new[] { "wave_hello", "curious_look", "fluff_shake", "happy_hop", "stretch_yawn", "adjust_scarf", "chase_firefly", "doze_nod", "shy_peek", "sleep_bubble" };
+                pool = new[] { "read_book", "wave_hello", "curious_look", "fluff_shake", "happy_hop", "stretch_yawn", "adjust_scarf", "chase_firefly", "doze_nod", "shy_peek" };
 
             string name = pool[_rng.Next(pool.Length)];
             _idleActName = name;
@@ -554,6 +680,10 @@ namespace TokenPetApp
             _idleActFiredMid = false;
             switch (name)
             {
+                case "read_book":
+                    _idleActDur = 5.2;
+                    SpawnBurst(_petCenterX, _petCenterY - _state.PetSize * 0.28, ColorFromHex("#FDE047"), 5, "star");
+                    break;
                 case "wave_hello":
                     _idleActDur = 2.35;
                     SpawnBurst(_petCenterX, _petCenterY - _state.PetSize * 0.35, ColorFromHex("#F472B6"), 4, "heart");
@@ -597,6 +727,7 @@ namespace TokenPetApp
             Point p = e.GetPosition(_scene);
             var dep = e.OriginalSource as DependencyObject;
             if (dep != null && dep != _cardsHost && IsChildOf(dep, _cardsHost)) return;
+            if (dep != null && dep != _solarHitHost && IsChildOf(dep, _solarHitHost)) return;
             if (dep != null && (dep == _bubbleHit || IsChildOf(dep, _bubbleHit))) return;
 
             bool hitPet = (sender == _petHitArea) || Math.Sqrt(Math.Pow(p.X - _petCenterX, 2) + Math.Pow(p.Y - _petCenterY, 2)) <= _state.PetSize * 0.58;
@@ -736,6 +867,7 @@ namespace TokenPetApp
             else
             {
                 _cardsHost.Children.Clear();
+                ClearSolarHitTargets();
                 SpawnBurst(_petCenterX, _petCenterY - _state.PetSize * 0.35, ColorFromHex("#A78BFA"), 8, "star");
             }
         }
@@ -763,96 +895,95 @@ namespace TokenPetApp
             }
         }
 
-        private List<Tuple<Dictionary<string, object>, double, double, double, double>> ComputeGalaxyPoints()
-        {
-            var res = new List<Tuple<Dictionary<string, object>, double, double, double, double>>();
-            var planets = CurrentPlanets();
-            if (planets == null || planets.Count == 0) return res;
-
-            // Always bloom upward out of the opened head!
-            double radius = Math.Max(124, _state.PetSize * 0.94);
-            int n = Math.Min(planets.Count, 5);
-            double flankOffset = Math.Max(264, radius + 132);
-
-            for (int i = 0; i < n; i++)
-            {
-                var p = planets[i] as Dictionary<string, object>;
-                if (p == null) continue;
-                double spread = n == 1 ? 0 : ((double)i / (n - 1) - 0.5);
-                double ang = -Math.PI * 0.5 + spread * Math.Min(1.45, 0.72 * n);
-                double px = Clamp(_petCenterX + Math.Cos(ang) * radius, 44, _winW - 44);
-                double py = Clamp(_petCenterY + Math.Sin(ang) * (radius * 0.84), 44, _winH - 44);
-
-                double cx;
-                if (n == 2)
-                    cx = i == 0
-                        ? Clamp(_petCenterX - flankOffset, 134, _winW - 134)
-                        : Clamp(_petCenterX + flankOffset, 134, _winW - 134);
-                else
-                {
-                    double side = spread < 0 ? -1 : (spread > 0 ? 1 : (_petCenterX > _winW * 0.5 ? -1 : 1));
-                    cx = Clamp(px + side * 144, 134, _winW - 134);
-                }
-                res.Add(Tuple.Create(p, px, py, cx, py));
-            }
-            return res;
-        }
-
         private void BuildGalaxyCards()
         {
             _cardsHost.Children.Clear();
-            var pts = ComputeGalaxyPoints();
-            if (pts.Count == 0) return;
+            var planets = VisibleGalaxyPlanets();
+            if (planets.Count == 0) return;
 
-            var built = new List<Tuple<Border, double, double>>();
-            double maxCh = 0;
-
-            foreach (var item in pts)
+            var built = new List<Tuple<Border, double>>();
+            foreach (var p in planets)
             {
-                var card = CreatePlanetCard(item.Item1);
-                card.Measure(new Size(248, 460));
-                double ch = card.DesiredSize.Height;
-                if (ch > maxCh) maxCh = ch;
-                built.Add(Tuple.Create(card, item.Item4, ch));
+                var card = CreatePlanetCard(p);
+                card.Measure(new Size(244, 480));
+                built.Add(Tuple.Create(card, Math.Max(140, card.DesiredSize.Height)));
             }
 
-            // Flank cards cleanly left & right of the upward-blooming brain galaxy, top-aligned
-            double rowTop = Clamp(_petCenterY - 172, 14, Math.Max(14, _winH - maxCh - 14));
+            double cw = 244;
+            double midY = Clamp(_petCenterY - Math.Max(_state.PetSize * 0.80, 108), 110, _winH - 140);
+            double sideOffset = Math.Max(304, Math.Min(346, _winW * 0.34));
+            double leftX = Clamp(_petCenterX - sideOffset, cw * 0.5 + 8, _winW - cw * 0.5 - 8);
+            double rightX = Clamp(_petCenterX + sideOffset, cw * 0.5 + 8, _winW - cw * 0.5 - 8);
 
-            foreach (var b in built)
+            if (built.Count == 1)
             {
-                double cw = 244;
-                Canvas.SetLeft(b.Item1, Clamp(b.Item2 - cw * 0.5, 8, _winW - cw - 8));
-                Canvas.SetTop(b.Item1, Clamp(rowTop, 8, Math.Max(8, _winH - b.Item3 - 8)));
-                _cardsHost.Children.Add(b.Item1);
+                double ch = built[0].Item2;
+                Canvas.SetLeft(built[0].Item1, Clamp(rightX - cw * 0.5, 8, _winW - cw - 8));
+                Canvas.SetTop(built[0].Item1, Clamp(midY - ch * 0.5, 10, Math.Max(10, _winH - ch - 10)));
+                _cardsHost.Children.Add(built[0].Item1);
+                return;
             }
+
+            if (built.Count == 2)
+            {
+                double[] xs = new[] { leftX, rightX };
+                for (int i = 0; i < 2; i++)
+                {
+                    double ch = built[i].Item2;
+                    Canvas.SetLeft(built[i].Item1, Clamp(xs[i] - cw * 0.5, 8, _winW - cw - 8));
+                    Canvas.SetTop(built[i].Item1, Clamp(midY - ch * 0.5, 10, Math.Max(10, _winH - ch - 10)));
+                    _cardsHost.Children.Add(built[i].Item1);
+                }
+                return;
+            }
+
+            // 3+ accounts: greedy height-balanced left/right columns with 12px gap (zero overlap!)
+            var sorted = new List<Tuple<Border, double>>(built);
+            sorted.Sort((a, b) => b.Item2.CompareTo(a.Item2));
+            var leftCol = new List<Tuple<Border, double>>();
+            var rightCol = new List<Tuple<Border, double>>();
+            double leftSum = 0, rightSum = 0;
+            foreach (var it in sorted)
+            {
+                if (rightSum <= leftSum) { rightCol.Add(it); rightSum += it.Item2; }
+                else { leftCol.Add(it); leftSum += it.Item2; }
+            }
+
+            Action<List<Tuple<Border, double>>, double> placeCol = (col, centerX) =>
+            {
+                double gap = 12;
+                double totalH = 0;
+                foreach (var it in col) totalH += it.Item2;
+                totalH += gap * Math.Max(0, col.Count - 1);
+                double curTop = Clamp(midY - totalH * 0.5, 10, Math.Max(10, _winH - totalH - 10));
+                foreach (var it in col)
+                {
+                    Canvas.SetLeft(it.Item1, Clamp(centerX - cw * 0.5, 8, _winW - cw - 8));
+                    Canvas.SetTop(it.Item1, curTop);
+                    _cardsHost.Children.Add(it.Item1);
+                    curTop += it.Item2 + gap;
+                }
+            };
+            placeCol(leftCol, leftX);
+            placeCol(rightCol, rightX);
         }
 
         private Border CreatePlanetCard(Dictionary<string, object> planet)
         {
+            string pid = GetStr(planet, "id", GetStr(planet, "provider", "codex"));
             string provider = GetStr(planet, "provider", "codex");
             string label = GetStr(planet, "label", provider);
             string colorHex = GetStr(planet, "color", "#A78BFA");
+            bool isActiveNow = planet.ContainsKey("isActiveNow") && planet["isActiveNow"] != null && Convert.ToBoolean(planet["isActiveNow"]);
+            bool isLocked = CurrentFocusMode() == "planet" && CurrentFocusTarget() == pid;
             var accounts = planet.ContainsKey("accounts") ? planet["accounts"] as ArrayList : null;
-            Dictionary<string, object> acc = null;
-            if (accounts != null && accounts.Count > 0)
-            {
-                string wantId = _selectedAccByProvider.ContainsKey(provider)
-                    ? _selectedAccByProvider[provider]
-                    : GetStr(planet, "activeAccountId", "");
-                foreach (var obj in accounts)
-                {
-                    var d = obj as Dictionary<string, object>;
-                    if (d != null && GetStr(d, "id", "") == wantId) { acc = d; break; }
-                }
-                if (acc == null) acc = accounts[0] as Dictionary<string, object>;
-            }
+            Dictionary<string, object> acc = (accounts != null && accounts.Count > 0) ? accounts[0] as Dictionary<string, object> : null;
 
             var border = new Border
             {
                 Width = 244,
-                Background = BrushFromHex("#E41B1E2B"),
-                BorderBrush = BrushFromHex("#3AFFFFFF"),
+                Background = BrushFromHex("#E81B1E2B"),
+                BorderBrush = BrushFromHex(isLocked ? "#70FFFFFF" : "#3AFFFFFF"),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(14),
                 Padding = new Thickness(12, 10, 12, 10),
@@ -870,6 +1001,21 @@ namespace TokenPetApp
             DockPanel.SetDock(brandRow, Dock.Left);
             head.Children.Add(brandRow);
 
+            var rightBadges = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (isActiveNow)
+            {
+                var livePill = new Border
+                {
+                    Background = BrushFromHex("#2A65E6B5"),
+                    BorderBrush = BrushFromHex("#6065E6B5"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(9),
+                    Padding = new Thickness(6, 1, 6, 1),
+                    Margin = new Thickness(0, 0, 4, 0)
+                };
+                livePill.Child = new TextBlock { Text = "活跃", FontSize = 9.5, Foreground = BrushFromHex("#65E6B5") };
+                rightBadges.Children.Add(livePill);
+            }
             var planPill = new Border
             {
                 BorderBrush = BrushFromHex("#30FFFFFF"),
@@ -878,8 +1024,9 @@ namespace TokenPetApp
                 Padding = new Thickness(7, 1, 7, 1)
             };
             planPill.Child = new TextBlock { Text = GetStr(acc, "planLabel", ""), FontSize = 10.5, Foreground = BrushFromHex("#CBD5E1") };
-            DockPanel.SetDock(planPill, Dock.Right);
-            head.Children.Add(planPill);
+            rightBadges.Children.Add(planPill);
+            DockPanel.SetDock(rightBadges, Dock.Right);
+            head.Children.Add(rightBadges);
             stack.Children.Add(head);
 
             // Email
@@ -893,37 +1040,7 @@ namespace TokenPetApp
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
 
-            // Multi-account tabs
-            if (accounts != null && accounts.Count > 1)
-            {
-                var tabs = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
-                string curId = GetStr(acc, "id", "");
-                foreach (var obj in accounts)
-                {
-                    var d = obj as Dictionary<string, object>;
-                    if (d == null) continue;
-                    string aid = GetStr(d, "id", "");
-                    string aname = _state.RevealFull ? GetStr(d, "fullName", GetStr(d, "name", "")) : GetStr(d, "name", "");
-                    bool active = aid == curId;
-                    var tb = new Button
-                    {
-                        Content = aname,
-                        FontSize = 10,
-                        Padding = new Thickness(6, 2, 6, 2),
-                        Margin = new Thickness(0, 0, 4, 4),
-                        Background = BrushFromHex(active ? "#38A78BFA" : "#12FFFFFF"),
-                        Foreground = BrushFromHex(active ? "#F5F5F7" : "#A4A9BA"),
-                        BorderBrush = BrushFromHex(active ? "#80A78BFA" : "#22FFFFFF"),
-                        BorderThickness = new Thickness(1),
-                        Cursor = Cursors.Hand
-                    };
-                    tb.Click += (s, e) => { _selectedAccByProvider[provider] = aid; BuildGalaxyCards(); };
-                    tabs.Children.Add(tb);
-                }
-                stack.Children.Add(tabs);
-            }
-
-            // Separate 5h, 7d, and Claude meters EACH WITH ITS OWN RESET TIMER!
+            // Separate 5h, 7d, and Claude reference meters EACH WITH ITS OWN RESET TIMER!
             var w5 = GetDict(acc, "window5h");
             var w7 = GetDict(acc, "windowWeekly");
             var c5 = GetDict(acc, "claude5h");
@@ -943,6 +1060,7 @@ namespace TokenPetApp
             DockPanel.SetDock(statusLbl, Dock.Left);
             foot.Children.Add(statusLbl);
 
+            var footBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             if (provider == "antigravity")
             {
                 string aid = GetStr(acc, "id", "");
@@ -951,6 +1069,7 @@ namespace TokenPetApp
                     Content = "同步 CLI",
                     FontSize = 10,
                     Padding = new Thickness(6, 2, 6, 2),
+                    Margin = new Thickness(0, 0, 4, 0),
                     Background = BrushFromHex("#24A78BFA"),
                     Foreground = BrushFromHex("#DDD6FE"),
                     BorderBrush = BrushFromHex("#55A78BFA"),
@@ -958,9 +1077,24 @@ namespace TokenPetApp
                     Cursor = Cursors.Hand
                 };
                 syncBtn.Click += (s, e) => SyncAgyAccountAsync(aid);
-                DockPanel.SetDock(syncBtn, Dock.Right);
-                foot.Children.Add(syncBtn);
+                footBtns.Children.Add(syncBtn);
             }
+            string nextFocus = isLocked ? "all" : pid;
+            var focusBtn = new Button
+            {
+                Content = isLocked ? "☀ 全部" : "锁定此星",
+                FontSize = 10,
+                Padding = new Thickness(6, 2, 6, 2),
+                Background = BrushFromHex("#1AFFFFFF"),
+                Foreground = BrushFromHex("#F5F5F7"),
+                BorderBrush = BrushFromHex("#38FFFFFF"),
+                BorderThickness = new Thickness(1),
+                Cursor = Cursors.Hand
+            };
+            focusBtn.Click += (s, e) => SetFocusProviderAsync(nextFocus);
+            footBtns.Children.Add(focusBtn);
+            DockPanel.SetDock(footBtns, Dock.Right);
+            foot.Children.Add(footBtns);
             stack.Children.Add(foot);
 
             border.Child = stack;
@@ -1065,11 +1199,11 @@ namespace TokenPetApp
 
             bool isDocked = _state.DockEdge != "none";
 
-            // Autonomous idle action scheduler (calm 18-34s companion cadence; paused while docked to keep fixed template)
+            // Autonomous idle action scheduler (lively 7.5-13.5s companion cadence!)
             if (!_state.LowDisturb && !isDocked && now >= _nextIdleActSec && _idleActName == "none" && !_isOpen && !_dragging)
             {
                 StartIdleAction(null);
-                _nextIdleActSec = now + 18.0 + _rng.NextDouble() * 16.0;
+                _nextIdleActSec = now + 7.5 + _rng.NextDouble() * 6.0;
             }
 
             // Reset bubble timer
@@ -1087,16 +1221,37 @@ namespace TokenPetApp
             if (now >= _nextBlinkSec && (isDocked || mood != "depleted"))
             {
                 _blinkProg = 1.0;
-                _nextBlinkSec = now + (mood == "tired" ? 1.8 : 2.8) + _rng.NextDouble() * 2.8;
+                if (_doubleBlinkQueued)
+                {
+                    _doubleBlinkQueued = false;
+                    _nextBlinkSec = now + (mood == "tired" ? 1.6 : 2.5) + _rng.NextDouble() * 2.4;
+                }
+                else if (_rng.NextDouble() < 0.28)
+                {
+                    _doubleBlinkQueued = true;
+                    _nextBlinkSec = now + 0.22;
+                }
+                else
+                {
+                    _nextBlinkSec = now + (mood == "tired" ? 1.6 : 2.5) + _rng.NextDouble() * 2.4;
+                }
             }
-            if (_blinkProg > 0) _blinkProg = Math.Max(0, _blinkProg - dt * 5.5);
+            if (_blinkProg > 0) _blinkProg = Math.Max(0, _blinkProg - dt * 6.2);
+            if (now >= _nextSaccadeSec)
+            {
+                if (_rng.NextDouble() < 0.32) { _saccadeX = 0; _saccadeY = 0; }
+                else { _saccadeX = (_rng.NextDouble() - 0.5) * 18.0; _saccadeY = (_rng.NextDouble() - 0.5) * 11.0 - 1.0; }
+                _nextSaccadeSec = now + 1.1 + _rng.NextDouble() * 1.7;
+            }
             if (_pettingEnergy > 0) _pettingEnergy = Math.Max(0, _pettingEnergy - dt * 1.4);
             if (_peekTimer > 0) _peekTimer = Math.Max(0, _peekTimer - dt);
 
             if (!_state.LowDisturb && !isDocked && !_isOpen)
             {
                 double S = _state.PetSize;
-                if (mood == "energetic" && _rng.NextDouble() < dt * 0.9)
+                if ((mood == "reading" || _idleActName == "read_book") && _rng.NextDouble() < dt * 1.0)
+                    SpawnParticle(_petCenterX + (_rng.NextDouble() - 0.5) * S * 0.45, _petCenterY - S * 0.25, 0, -20, 4.5, "star", _rng.NextDouble() > 0.4 ? ColorFromHex("#FDE047") : Colors.White, 1.3);
+                else if (mood == "energetic" && _rng.NextDouble() < dt * 0.9)
                     SpawnParticle(_petCenterX + (_rng.NextDouble() - 0.5) * S * 0.5, _petCenterY - S * 0.45, 0, -24, 5.5, "heart", _rng.NextDouble() > 0.5 ? ColorFromHex("#F472B6") : Colors.White, 1.3);
                 else if (mood == "low" && _rng.NextDouble() < dt * 0.5)
                     SpawnParticle(_petCenterX + S * 0.30, _petCenterY - S * 0.22, 5, 16, 4.5, "sweat", ColorFromHex("#7DD3FC"), 0.9);
@@ -1308,102 +1463,398 @@ namespace TokenPetApp
 
             using (var dc = _petVisual.RenderOpen())
             {
-                // 1. Micro-Galaxy orbits & planets (Stage 3+ — always bloom upward from the opened brain!)
-                if (stage3 > 0.01)
+                // 1. Solar System Multi-Account Orbits & Clickable Sun/Planets (Stage 3+)
+                double wantOrbitSpd = !string.IsNullOrEmpty(_hoverSolarId) ? 0.0 : 1.0;
+                _orbitSpeedScale += (wantOrbitSpd - _orbitSpeedScale) * Math.Min(1.0, dt * 8.0);
+                _orbitAngle += dt * 0.46 * _orbitSpeedScale;
+                _orbitDashPhase += dt * (14.0 * (0.28 + 0.72 * _orbitSpeedScale));
+
+                var allPlanets = CurrentPlanets();
+                if (stage3 > 0.01 && allPlanets != null && allPlanets.Count > 0)
                 {
-                    var pts = ComputeGalaxyPoints();
-                    double dirY = -1.0;
-                    double coreX = drawCx;
-                    double coreY = Lerp(drawCy - S * 0.14, drawCy - S * 0.60, EaseOutCubic(stage3));
                     double gAlpha = EaseOutCubic(stage3);
+                    double pEase = EaseOutBack(stage3);
+                    double sunX = drawCx;
+                    double sunY = Lerp(drawCy - S * 0.14, Math.Max(82.0, drawCy - Math.Max(S * 1.15, 162.0)), EaseOutCubic(stage3));
+                    double tiltRad = -0.14;
+                    double tiltDegOrbit = tiltRad * 180.0 / Math.PI;
 
-                    for (int i = 0; i < pts.Count; i++)
+                    string fMode = CurrentFocusMode();
+                    string fTarget = CurrentFocusTarget();
+                    bool sunSelected = fMode == "all" || fMode == "auto";
+                    int lowThresh = (_summary != null && _summary.ContainsKey("lowQuotaThreshold") && _summary["lowQuotaThreshold"] != null)
+                        ? Convert.ToInt32(_summary["lowQuotaThreshold"]) : 20;
+
+                    bool multiOrbit = allPlanets.Count >= 3;
+                    double[] obRx = multiOrbit ? new[] { 116.0, 170.0 } : new[] { 146.0 };
+                    double[] obRy = multiOrbit ? new[] { 43.0, 64.0 } : new[] { 54.0 };
+                    double[] obSpd = multiOrbit ? new[] { 1.18, 0.72 } : new[] { 1.0 };
+                    double[] obPhase = multiOrbit ? new[] { 0.25, 1.85 } : new[] { 0.35 };
+                    double[] obDashDir = multiOrbit ? new[] { -1.0, 1.0 } : new[] { -1.0 };
+
+                    // Dreamy volumetric nebula light plume rising softly from 墨团's opened head (layered radial mist — zero hard edges!)
+                    double headMouthY = drawCy - S * 0.14;
+                    double[,] plumeSpecs = {
+                        { 0.04, 38,  42,  112, 224, 242, 254, 56, 196, 181, 253 },
+                        { 0.34, 74,  68,  86,  196, 181, 253, 36, 147, 197, 253 },
+                        { 0.68, 112, 88,  56,  167, 139, 250, 24, 245, 194, 231 },
+                        { 1.02, 148, 96,  36,  147, 197, 253, 14, 245, 194, 231 }
+                    };
+                    for (int pi = 0; pi < plumeSpecs.GetLength(0); pi++)
                     {
-                        var planet = pts[i].Item1;
-                        double px = pts[i].Item2, py = pts[i].Item3;
-                        double pProg = Clamp((stage3 - i * 0.12) / 0.75, 0, 1);
-                        double pEase = EaseOutBack(pProg);
-                        double curX = Lerp(coreX, px, pEase);
-                        double curY = Lerp(coreY, py, pEase);
-                        Color pCol = ColorFromHex(GetStr(planet, "color", "#A78BFA"));
-
-                        var orbitPen = new Pen(new SolidColorBrush(Color.FromArgb((byte)(95 * gAlpha * pProg), pCol.R, pCol.G, pCol.B)), 1.2);
-                        var fig = new PathFigure { StartPoint = new Point(coreX, coreY) };
-                        fig.Segments.Add(new QuadraticBezierSegment(new Point((coreX + curX) * 0.5, (coreY + curY) * 0.5 + dirY * 18), new Point(curX, curY), true));
-                        dc.DrawGeometry(null, orbitPen, new PathGeometry(new[] { fig }));
-
-                        double pR = 13.5 * Clamp(pEase, 0, 1.08);
-                        var halo = new RadialGradientBrush(Color.FromArgb((byte)(175 * gAlpha), pCol.R, pCol.G, pCol.B), Color.FromArgb(0, pCol.R, pCol.G, pCol.B));
-                        dc.DrawEllipse(halo, null, new Point(curX, curY), pR * 2.2, pR * 2.2);
-
-                        var orb = new RadialGradientBrush(Colors.White, pCol) { GradientOrigin = new Point(0.32, 0.30) };
-                        dc.DrawEllipse(orb, null, new Point(curX, curY), pR, pR);
-
-                        if (GetStr(planet, "provider", "") == "antigravity")
+                        double py = headMouthY + ((sunY - 12.0) - headMouthY) * plumeSpecs[pi, 0];
+                        double prx = plumeSpecs[pi, 1], pry = plumeSpecs[pi, 2];
+                        var pBr = new RadialGradientBrush
                         {
-                            dc.PushTransform(new RotateTransform(-18, curX, curY));
-                            dc.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromArgb((byte)(185 * gAlpha), 221, 214, 254)), 1.6), new Point(curX, curY), pR * 1.65, pR * 0.44);
-                            dc.Pop();
+                            GradientStops = new GradientStopCollection
+                            {
+                                new GradientStop(Color.FromArgb((byte)(plumeSpecs[pi, 3] * gAlpha), (byte)plumeSpecs[pi, 4], (byte)plumeSpecs[pi, 5], (byte)plumeSpecs[pi, 6]), 0.0),
+                                new GradientStop(Color.FromArgb((byte)(plumeSpecs[pi, 7] * gAlpha), (byte)plumeSpecs[pi, 8], (byte)plumeSpecs[pi, 9], (byte)plumeSpecs[pi, 10]), 0.52),
+                                new GradientStop(Color.FromArgb(0, 17, 19, 29), 1.0)
+                            }
+                        };
+                        dc.DrawEllipse(pBr, null, new Point(sunX, py), prx, pry);
+                    }
+
+                    // Gently floating cream stars & white hearts in the nebula cone
+                    double[,] fPts = {
+                        { -52, -54, 0, 6.5, 0.4 }, { 44, -64, 0, 5.0, 1.8 }, { 26, -34, 0, 4.4, 2.9 },
+                        { -36, 22, 1, 4.8, 1.1 }, { 36, 18, 1, 4.8, 2.4 }, { 66, -22, 1, 5.0, 0.7 },
+                        { 78, 8, 2, 5.0, 3.5 }, { -72, -10, 2, 4.2, 2.1 }
+                    };
+                    for (int fi = 0; fi < fPts.GetLength(0); fi++)
+                    {
+                        double ph = fPts[fi, 4];
+                        double bob = Math.Sin(t * 2.1 + ph) * 4.2;
+                        byte twA = (byte)((0.58 + 0.42 * Math.Sin(t * 2.8 + ph * 1.4)) * 255.0 * gAlpha);
+                        double mx = sunX + fPts[fi, 0], my = sunY + fPts[fi, 1] + bob;
+                        double ms = fPts[fi, 3];
+                        int mk = (int)fPts[fi, 2];
+                        if (mk == 1) DrawHeart(dc, mx, my, ms, ColorFromHex("#FFF5F7"), twA);
+                        else DrawStar(dc, mx, my, ms, mk == 0 ? ColorFromHex("#FEF3C7") : ColorFromHex("#E0F2FE"), twA);
+                    }
+
+                    // Concentric animated flowing dashed elliptical orbit rings + orbiting stardust
+                    dc.PushTransform(new RotateTransform(tiltDegOrbit, sunX, sunY));
+                    for (int oi = 0; oi < obRx.Length; oi++)
+                    {
+                        byte baseA = (byte)((oi == 0 ? 58 : 38) * gAlpha);
+                        dc.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromArgb(baseA, 186, 206, 255)), 1.1), new Point(sunX, sunY), obRx[oi], obRy[oi]);
+
+                        byte oa = (byte)((oi == 0 ? 118 : 88) * gAlpha);
+                        double dOff = _orbitDashPhase * obDashDir[oi] * (oi == 0 ? 1.1 : 0.85);
+                        var dashPen = new Pen(new SolidColorBrush(Color.FromArgb(oa, 224, 231, 255)), 1.25)
+                        {
+                            DashStyle = new DashStyle(new[] { 4.8, 7.2 }, dOff)
+                        };
+                        dc.DrawEllipse(null, dashPen, new Point(sunX, sunY), obRx[oi], obRy[oi]);
+
+                        for (int di = 0; di < 2; di++)
+                        {
+                            double da = _orbitAngle * obSpd[oi] * (di == 0 ? 1.35 : -0.9) + obPhase[oi] + di * Math.PI;
+                            double dx = sunX + Math.Cos(da) * obRx[oi];
+                            double dy = sunY + Math.Sin(da) * obRy[oi];
+                            byte sa = (byte)((115 + 90 * Math.Sin(t * 3.0 + di * 2.0 + oi)) * gAlpha);
+                            Color sc = oi == 0 ? Color.FromArgb(sa, 224, 242, 254) : Color.FromArgb(sa, 245, 208, 254);
+                            dc.DrawEllipse(new SolidColorBrush(sc), null, new Point(dx, dy), 1.8, 1.8);
+                        }
+                    }
+                    dc.Pop();
+
+                    var buckets = new List<List<Dictionary<string, object>>>();
+                    for (int oi = 0; oi < obRx.Length; oi++) buckets.Add(new List<Dictionary<string, object>>());
+                    for (int i = 0; i < allPlanets.Count; i++)
+                    {
+                        var pd = allPlanets[i] as Dictionary<string, object>;
+                        if (pd == null) continue;
+                        int oi = 0;
+                        if (multiOrbit)
+                        {
+                            int rawOi = pd.ContainsKey("orbitIndex") && pd["orbitIndex"] != null ? Convert.ToInt32(pd["orbitIndex"]) : (i % 2);
+                            oi = rawOi % obRx.Length;
+                        }
+                        buckets[oi].Add(pd);
+                    }
+
+                    // Depth-sorted nodes: Tuple<isSun, planetDict, x, y, depth, orbitIdx, angle>
+                    var drawNodes = new List<Tuple<bool, Dictionary<string, object>, double, double, double, int, double>>();
+                    drawNodes.Add(Tuple.Create(true, (Dictionary<string, object>)null, sunX, sunY, 0.0, 0, 0.0));
+                    for (int oi = 0; oi < buckets.Count; oi++)
+                    {
+                        var bkt = buckets[oi];
+                        for (int bi = 0; bi < bkt.Count; bi++)
+                        {
+                            double ang = _orbitAngle * obSpd[oi] + obPhase[oi] + (bi * Math.PI * 2.0) / Math.Max(1, bkt.Count);
+                            double lx = Math.Cos(ang) * obRx[oi];
+                            double ly = Math.Sin(ang) * obRy[oi];
+                            double wx = sunX + (lx * Math.Cos(tiltRad) - ly * Math.Sin(tiltRad)) * pEase;
+                            double wy = sunY + (lx * Math.Sin(tiltRad) + ly * Math.Cos(tiltRad)) * pEase;
+                            drawNodes.Add(Tuple.Create(false, bkt[bi], wx, wy, Math.Sin(ang), oi, ang));
                         }
                     }
 
-                    double coreR = (16 + Math.Sin(t * 3.2) * 1.3) * EaseOutBack(stage3);
-                    var cHalo = new RadialGradientBrush(Color.FromArgb((byte)(190 * gAlpha), 167, 139, 250), Color.FromArgb(0, 17, 19, 29));
-                    dc.DrawEllipse(cHalo, null, new Point(coreX, coreY), coreR * 2.6, coreR * 2.6);
-                    var cOrb = new RadialGradientBrush(Color.FromArgb((byte)(245 * gAlpha), 255, 255, 255), Color.FromArgb((byte)(160 * gAlpha), 99, 102, 241))
+                    // Subtle fading orbital comet trails behind revolving planets
+                    foreach (var node in drawNodes)
                     {
-                        GradientOrigin = new Point(0.35, 0.32)
-                    };
-                    dc.DrawEllipse(cOrb, null, new Point(coreX, coreY), coreR, coreR);
+                        if (node.Item1) continue;
+                        var planet = node.Item2;
+                        string pidT = GetStr(planet, "id", GetStr(planet, "provider", ""));
+                        bool dimT = fMode == "planet" && fTarget != pidT;
+                        Color tc = ColorFromHex(GetStr(planet, "color", "#A78BFA"));
+                        int oi = node.Item6;
+                        for (int stp = 0; stp < 8; stp++)
+                        {
+                            double a0 = node.Item7 - stp * 0.05;
+                            double a1 = node.Item7 - (stp + 1) * 0.05;
+                            double x0 = sunX + (Math.Cos(a0) * obRx[oi] * Math.Cos(tiltRad) - Math.Sin(a0) * obRy[oi] * Math.Sin(tiltRad)) * pEase;
+                            double y0 = sunY + (Math.Cos(a0) * obRx[oi] * Math.Sin(tiltRad) + Math.Sin(a0) * obRy[oi] * Math.Cos(tiltRad)) * pEase;
+                            double x1 = sunX + (Math.Cos(a1) * obRx[oi] * Math.Cos(tiltRad) - Math.Sin(a1) * obRy[oi] * Math.Sin(tiltRad)) * pEase;
+                            double y1 = sunY + (Math.Cos(a1) * obRx[oi] * Math.Sin(tiltRad) + Math.Sin(a1) * obRy[oi] * Math.Cos(tiltRad)) * pEase;
+                            double frac = 1.0 - (double)stp / 8.0;
+                            byte ta = (byte)((dimT ? 36 : 108) * frac * frac * gAlpha);
+                            var tPen = new Pen(new SolidColorBrush(Color.FromArgb(ta, tc.R, tc.G, tc.B)), 2.4 * frac) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+                            dc.DrawLine(tPen, new Point(x0, y0), new Point(x1, y1));
+                        }
+                    }
+
+                    drawNodes.Sort((a, b) => a.Item5.CompareTo(b.Item5));
+
+                    var liveKeys = new HashSet<string>();
+                    int nodeOrd = 0;
+                    foreach (var node in drawNodes)
+                    {
+                        nodeOrd++;
+                        if (node.Item1)
+                        {
+                            // Center Iridescent Opal Moonstone Crystal Core (= All Accounts Overview)
+                            bool isHover = _hoverSolarId == "sun";
+                            double sunR = 23.0 * (isHover ? 1.12 : 1.0) * pEase;
+                            var corona = new RadialGradientBrush();
+                            corona.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(210 * gAlpha), 224, 242, 254), 0.12));
+                            corona.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(112 * gAlpha), 196, 181, 253), 0.46));
+                            corona.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(42 * gAlpha), 245, 194, 231), 0.72));
+                            corona.GradientStops.Add(new GradientStop(Color.FromArgb(0, 147, 197, 253), 1.0));
+                            dc.DrawEllipse(corona, null, new Point(sunX, sunY), sunR * 2.8, sunR * 2.8);
+
+                            if (sunSelected || isHover)
+                            {
+                                double ringR = sunR + 6.5 + Math.Sin(t * 2.8) * 1.1;
+                                Color rc = sunSelected ? Color.FromArgb((byte)(224 * gAlpha), 224, 242, 254) : Color.FromArgb((byte)(145 * gAlpha), 255, 255, 255);
+                                dc.PushTransform(new RotateTransform(-t * 26.0, sunX, sunY));
+                                var selPen = new Pen(new SolidColorBrush(rc), sunSelected ? 1.8 : 1.2) { DashStyle = new DashStyle(new[] { 6.5, 4.5 }, 0) };
+                                dc.DrawEllipse(null, selPen, new Point(sunX, sunY), ringR, ringR);
+                                dc.Pop();
+                            }
+
+                            var sOrb = new RadialGradientBrush();
+                            sOrb.GradientOrigin = new Point(0.32, 0.30);
+                            sOrb.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(255 * gAlpha), 255, 255, 255), 0.0));
+                            sOrb.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(255 * gAlpha), 186, 230, 253), 0.34));
+                            sOrb.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(255 * gAlpha), 196, 181, 253), 0.70));
+                            sOrb.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(255 * gAlpha), 139, 122, 232), 1.0));
+                            dc.DrawEllipse(sOrb, null, new Point(sunX, sunY), sunR, sunR);
+
+                            // Swirling rose-pink & sky-blue aurora inside the opal core!
+                            dc.PushClip(new EllipseGeometry(new Point(sunX, sunY), sunR, sunR));
+                            double sSpin = (t * 0.42) % 1.0;
+                            double fx1 = sunX + Lerp(-sunR * 1.3, sunR * 1.3, sSpin);
+                            double fx2 = sunX + Lerp(-sunR * 1.3, sunR * 1.3, (sSpin + 0.52) % 1.0);
+                            dc.DrawEllipse(new SolidColorBrush(Color.FromArgb((byte)(112 * gAlpha), 249, 168, 212)), null, new Point(fx1, sunY + sunR * 0.16), sunR * 0.56, sunR * 0.28);
+                            dc.DrawEllipse(new SolidColorBrush(Color.FromArgb((byte)(132 * gAlpha), 224, 242, 254)), null, new Point(fx2, sunY - sunR * 0.24), sunR * 0.48, sunR * 0.22);
+                            dc.Pop();
+
+                            // Crystal rim sheen & upper-left specular highlight
+                            dc.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromArgb((byte)(220 * gAlpha), 240, 249, 255)), 1.4), new Point(sunX, sunY), sunR - 0.7, sunR - 0.7);
+                            dc.DrawEllipse(new SolidColorBrush(Color.FromArgb((byte)(220 * gAlpha), 255, 255, 255)), null, new Point(sunX - sunR * 0.34, sunY - sunR * 0.36), sunR * 0.22, sunR * 0.12);
+
+                            string sunTxt = fMode == "auto" ? "自动总控" : "全部总览";
+                            var sft = new FormattedText(sunTxt, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+                                new Typeface("Microsoft YaHei UI, Segoe UI"), 10.2, new SolidColorBrush(Color.FromArgb((byte)(242 * gAlpha), 224, 231, 255)), dpi);
+                            sft.SetFontWeight(FontWeights.SemiBold);
+                            double sby = sunY + sunR + 14;
+                            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb((byte)(214 * gAlpha), 22, 24, 42)), null,
+                                new Rect(sunX - sft.Width * 0.5 - 6.5, sby - 8.5, sft.Width + 13, 17), 8.5, 8.5);
+                            dc.DrawText(sft, new Point(sunX - sft.Width * 0.5, sby - sft.Height * 0.5));
+
+                            EnsureSolarHitTarget("sun", sunX, sunY, sunR + 10);
+                            liveKeys.Add("sun");
+                        }
+                        else
+                        {
+                            var planet = node.Item2;
+                            double wx = node.Item3, wy = node.Item4, depth = node.Item5;
+                            double spinSeed = node.Item6 * 3.1 + nodeOrd * 1.7;
+                            string pid = GetStr(planet, "id", GetStr(planet, "provider", ""));
+                            string shortLbl = GetStr(planet, "shortLabel", GetStr(planet, "label", pid));
+                            Color pCol = ColorFromHex(GetStr(planet, "color", "#93C5FD"));
+                            Color pAcc = ColorFromHex(GetStr(planet, "accent", GetStr(planet, "color", "#8B5CF6")));
+                            bool isActiveNow = planet.ContainsKey("isActiveNow") && planet["isActiveNow"] != null && Convert.ToBoolean(planet["isActiveNow"]);
+                            bool hasRing = (planet.ContainsKey("hasRing") && planet["hasRing"] != null && Convert.ToBoolean(planet["hasRing"])) || GetStr(planet, "provider", "") == "antigravity";
+                            int? rem = (planet.ContainsKey("activeRemainingPercent") && planet["activeRemainingPercent"] != null)
+                                ? (int?)Convert.ToInt32(planet["activeRemainingPercent"]) : null;
+                            bool isLow = rem.HasValue && rem.Value <= lowThresh;
+
+                            bool isSelected = fMode == "planet" && fTarget == pid;
+                            bool isDimmed = fMode == "planet" && !isSelected;
+                            bool isHover = _hoverSolarId == pid;
+                            double depthScale = Lerp(0.84, 1.14, (depth + 1.0) * 0.5);
+                            double pR = 14.8 * depthScale * (isSelected ? 1.18 : (isHover ? 1.12 : 1.0));
+                            double alphaMul = gAlpha * (isDimmed ? 0.42 : 1.0);
+                            double ringTiltDeg = -18.0 + Math.Sin(t * 1.1 + spinSeed) * 4.0;
+
+                            if (isSelected)
+                            {
+                                dc.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb((byte)(140 * gAlpha), pCol.R, pCol.G, pCol.B)), 1.4),
+                                    new Point(sunX, sunY), new Point(wx, wy));
+                            }
+
+                            if (isActiveNow)
+                            {
+                                double pulse = (t * 0.72) % 1.0;
+                                byte pa = (byte)((1.0 - pulse) * (isDimmed ? 64 : 160) * gAlpha);
+                                dc.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromArgb(pa, pCol.R, pCol.G, pCol.B)), 1.4),
+                                    new Point(wx, wy), pR + 4.0 + pulse * 13.0, pR + 4.0 + pulse * 13.0);
+                            }
+
+                            Color haloC = isLow ? ColorFromHex("#FDA4AF") : pCol;
+                            var halo = new RadialGradientBrush(Color.FromArgb((byte)(158 * alphaMul), haloC.R, haloC.G, haloC.B), Color.FromArgb(0, pCol.R, pCol.G, pCol.B));
+                            dc.DrawEllipse(halo, null, new Point(wx, wy), pR * 2.3, pR * 2.3);
+
+                            if (isSelected || isHover)
+                            {
+                                dc.PushTransform(new RotateTransform(t * 48.0, wx, wy));
+                                var selPen = new Pen(new SolidColorBrush(Color.FromArgb((byte)(230 * gAlpha), 240, 249, 255)), isSelected ? 1.8 : 1.2);
+                                if (isSelected) selPen.DashStyle = new DashStyle(new[] { 5.5, 3.8 }, 0);
+                                dc.DrawEllipse(null, selPen, new Point(wx, wy), pR + 6.5, pR + 6.5);
+                                dc.Pop();
+                            }
+
+                            var orb = new RadialGradientBrush();
+                            orb.GradientOrigin = new Point(0.32, 0.30);
+                            orb.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(255 * alphaMul), 255, 255, 255), 0.0));
+                            orb.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(255 * alphaMul), pCol.R, pCol.G, pCol.B), 0.34));
+                            orb.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(255 * alphaMul), pAcc.R, pAcc.G, pAcc.B), 1.0));
+                            dc.DrawEllipse(orb, null, new Point(wx, wy), pR, pR);
+
+                            // Pastel marbled cloud stripes rotating inside the planet sphere
+                            dc.PushClip(new EllipseGeometry(new Point(wx, wy), pR, pR));
+                            double spin = (t * 0.44 + spinSeed) % 1.0;
+                            double bx1 = wx + Lerp(-pR * 1.45, pR * 1.45, spin);
+                            double bx2 = wx + Lerp(-pR * 1.45, pR * 1.45, (spin + 0.5) % 1.0);
+                            dc.DrawEllipse(new SolidColorBrush(Color.FromArgb((byte)(108 * alphaMul), 255, 255, 255)), null, new Point(bx1, wy - pR * 0.22), pR * 0.64, pR * 0.19);
+                            dc.DrawEllipse(new SolidColorBrush(Color.FromArgb((byte)(58 * alphaMul), 255, 255, 255)), null, new Point(bx2, wy + pR * 0.28), pR * 0.72, pR * 0.20);
+                            dc.Pop();
+
+                            dc.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromArgb((byte)(108 * alphaMul), 255, 255, 255)), 1.0), new Point(wx, wy), pR - 0.5, pR - 0.5);
+
+                            if (hasRing)
+                            {
+                                dc.PushTransform(new RotateTransform(ringTiltDeg, wx, wy));
+                                dc.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromArgb((byte)(218 * alphaMul), 238, 242, 255)), 1.7),
+                                    new Point(wx, wy), pR * 1.76, pR * 0.45);
+                                double ma = t * 2.0 + spinSeed;
+                                double mx = wx + Math.Cos(ma) * pR * 1.76;
+                                double my = wy + Math.Sin(ma) * pR * 0.45;
+                                dc.DrawEllipse(new SolidColorBrush(Color.FromArgb((byte)(245 * alphaMul), 255, 255, 255)), null, new Point(mx, my), 1.9, 1.9);
+                                dc.Pop();
+                            }
+
+                            string pTxt = shortLbl + (rem.HasValue ? (" " + rem.Value + "%") : "");
+                            Color txtCol = isLow
+                                ? Color.FromArgb((byte)(255 * alphaMul), 253, 164, 175)
+                                : Color.FromArgb((byte)(245 * alphaMul), 245, 245, 247);
+                            var pft = new FormattedText(pTxt, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+                                new Typeface("Microsoft YaHei UI, Segoe UI"), 10.2, new SolidColorBrush(txtCol), dpi);
+                            pft.SetFontWeight(FontWeights.SemiBold);
+                            double pby = wy + pR + 13;
+                            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb((byte)(212 * alphaMul), 15, 18, 29)), null,
+                                new Rect(wx - pft.Width * 0.5 - 6.5, pby - 8.5, pft.Width + 13, 17), 8.5, 8.5);
+                            dc.DrawText(pft, new Point(wx - pft.Width * 0.5, pby - pft.Height * 0.5));
+
+                            EnsureSolarHitTarget(pid, wx, wy, pR + 12);
+                            liveKeys.Add(pid);
+                        }
+                    }
+
+                    // Remove any stale hit targets if accounts changed
+                    var staleKeys = new List<string>();
+                    foreach (var kEl in _solarHitEls.Keys) if (!liveKeys.Contains(kEl)) staleKeys.Add(kEl);
+                    foreach (var sk in staleKeys)
+                    {
+                        _solarHitHost.Children.Remove(_solarHitEls[sk]);
+                        _solarHitEls.Remove(sk);
+                    }
+                }
+                else
+                {
+                    ClearSolarHitTargets();
                 }
 
-                // 2. Pet body transform + Edge Cling rotation
-                double breathRate = mood == "energetic" ? 3.4 : (mood == "depleted" ? 1.1 : (mood == "weak" ? 1.5 : (mood == "tired" ? 1.8 : 2.3)));
-                double breathAmp = mood == "energetic" ? 0.036 : (mood == "depleted" ? 0.018 : 0.024);
-                double breath = Math.Sin(t * breathRate);
-
-                // Organic Fluff-Poof Spring Morph (ZERO double-exposure ghosting!)
+                // 2. Pet body transform + Cinema-grade 3D Elastic Spin-Hop Transition + Per-Mood Living Physics!
                 string targetPose = DesiredPoseKey(mood, stage2);
                 if (_morphCurPose != targetPose)
                 {
+                    bool isBrainPair = (_morphCurPose == "good" && targetPose == "brain") || (_morphCurPose == "brain" && targetPose == "good");
                     _morphPrevPose = _morphCurPose;
                     _morphCurPose = targetPose;
                     _morphT = 0.0;
-                    _morphDur = _idleActName == "none" ? 0.64 : 0.54;
-                    for (int si = 0; si < 3; si++)
-                        SpawnParticle(drawCx + (_rng.NextDouble() - 0.5) * S * 0.46, drawCy + (_rng.NextDouble() - 0.5) * S * 0.28, (_rng.NextDouble() - 0.5) * 30, -16 - _rng.NextDouble() * 18, 3.6 + _rng.NextDouble() * 2.0, "star", si == 0 ? ColorFromHex("#F5F5F7") : ColorFromHex("#C4B5FD"), 0.65);
+                    _morphKind = isBrainPair ? "gentle" : "spin";
+                    _morphDur = isBrainPair ? 0.34 : 0.56;
+                    if (!isBrainPair)
+                    {
+                        Color spCol = ColorFromHex(_state.Skin == "orange" ? "#FDE68A" : "#C4B5FD");
+                        for (int si = 0; si < 6; si++)
+                        {
+                            double ang = (si * Math.PI * 2.0) / 6.0 + _rng.NextDouble() * 0.4;
+                            SpawnParticle(drawCx + Math.Cos(ang) * S * 0.22, drawCy + Math.Sin(ang) * S * 0.16,
+                                Math.Cos(ang) * (42 + _rng.NextDouble() * 34), Math.Sin(ang) * 28 - 22,
+                                4.0 + _rng.NextDouble() * 2.4, si % 3 == 0 ? "heart" : "star", si % 2 == 0 ? Colors.White : spCol, 0.72);
+                        }
+                    }
                 }
                 if (_morphT < 1.0) _morphT = Math.Min(1.0, _morphT + dt / _morphDur);
 
-                double mSx = 1.0, mSy = 1.0, mTuckY = 0.0, mTiltDeg = 0.0;
-                double prevAlpha = 0.0, curAlpha = 1.0, puffAlpha = 0.0, puffExpand = 1.0;
+                double mSx = 1.0, mSy = 1.0, mJumpY = 0.0, mTiltDeg = 0.0;
+                double prevAlpha = 0.0, curAlpha = 1.0, ribbonAlpha = 0.0, landPulse = 0.0;
                 if (_morphT < 1.0 && _morphPrevPose != _morphCurPose)
                 {
-                    if (_morphT < 0.46)
+                    if (_morphKind == "gentle")
                     {
-                        double p = _morphT / 0.46;
-                        double ease = EaseInOutCubic(p);
-                        double sq = Math.Sin(p * Math.PI);
-                        mSx = Lerp(1.0, 0.80, ease) + sq * 0.11;
-                        mSy = Lerp(1.0, 0.75, ease) - sq * 0.13;
-                        mTuckY = Math.Sin(p * Math.PI * 0.5) * 14.0;
-                        mTiltDeg = Math.Sin(p * Math.PI) * 4.6;
+                        double s = Math.Sin(_morphT * Math.PI);
+                        mSx = 1.0 + s * 0.06; mSy = 1.0 - s * 0.05; mJumpY = -s * 6.0;
+                        prevAlpha = 1.0 - Smoothstep(0.32, 0.58, _morphT);
+                        curAlpha = Smoothstep(0.38, 0.64, _morphT);
                     }
                     else
                     {
-                        double q = (_morphT - 0.46) / 0.54;
-                        double spring = 1.0 - Math.Exp(-5.6 * q) * Math.Cos(q * Math.PI * 2.1);
-                        mSx = Lerp(0.80, 1.0, spring);
-                        mSy = Lerp(0.75, 1.0, spring);
-                        mTuckY = Lerp(14.0, 0.0, EaseOutCubic(q));
-                        mTiltDeg = -Math.Sin(q * Math.PI) * 3.0 * (1.0 - q);
+                        if (_morphT < 0.16)
+                        {
+                            double p = EaseInOutCubic(_morphT / 0.16);
+                            mSx = Lerp(1.0, 1.18, p); mSy = Lerp(1.0, 0.80, p); mJumpY = Lerp(0, 7, p); mTiltDeg = Lerp(0, -3.5, p);
+                        }
+                        else if (_morphT < 0.46)
+                        {
+                            double p = (_morphT - 0.16) / 0.30;
+                            double up = EaseOutCubic(p), spinIn = EaseInOutCubic(p);
+                            mSx = Lerp(1.18, 0.06, spinIn); mSy = Lerp(0.82, 1.11, up); mJumpY = Lerp(7, -32, up); mTiltDeg = Lerp(-3.5, 7.5, up);
+                        }
+                        else if (_morphT < 0.78)
+                        {
+                            double p = (_morphT - 0.46) / 0.32;
+                            double unfold = EaseOutBack(p), drop = p * p;
+                            mSx = Clamp(Lerp(0.06, 1.04, unfold), 0.06, 1.18); mSy = Lerp(1.11, 0.90, drop); mJumpY = Lerp(-32, 4, drop); mTiltDeg = Lerp(-6.5, 1.0, p);
+                        }
+                        else
+                        {
+                            double q = (_morphT - 0.78) / 0.22;
+                            double bounce = Math.Sin(q * Math.PI) * (1.0 - q * 0.45);
+                            mSx = 1.0 + bounce * 0.16; mSy = 1.0 - bounce * 0.15; mJumpY = bounce * 4.0;
+                            landPulse = Math.Sin(q * Math.PI);
+                        }
+                        prevAlpha = _morphT < 0.46 ? 1.0 : 0.0;
+                        curAlpha = _morphT >= 0.46 ? 1.0 : 0.0;
+                        ribbonAlpha = Math.Min(Smoothstep(0.10, 0.28, _morphT), 1.0 - Smoothstep(0.68, 0.94, _morphT));
                     }
-                    prevAlpha = 1.0 - Smoothstep(0.40, 0.49, _morphT);
-                    curAlpha = Smoothstep(0.45, 0.54, _morphT);
-                    double puffIn = Smoothstep(0.18, 0.46, _morphT);
-                    double puffOut = 1.0 - Smoothstep(0.48, 0.84, _morphT);
-                    puffAlpha = Math.Min(puffIn, puffOut);
-                    puffExpand = Lerp(0.72, 1.24, EaseOutCubic(Clamp((_morphT - 0.18) / 0.66, 0, 1)));
                 }
 
                 double actWeight = _morphT < 1.0 ? Smoothstep(0.44, 0.92, _morphT) : 1.0;
@@ -1412,27 +1863,202 @@ namespace TokenPetApp
                 actShakeX *= actWeight;
                 actScX = Lerp(1.0, actScX, actWeight);
                 actScY = Lerp(1.0, actScY, actWeight);
+                actHandL *= actWeight;
+                actHandR *= actWeight;
+                actHandLY *= actWeight;
+                actHandRY *= actWeight;
+
+                // Smooth live cursor / action / reading / galaxy eye gaze with human-like saccades!
+                double wantLookX = 0, wantLookY = 0;
+                if (hasActLook)
+                {
+                    wantLookX = actLookX / Math.Max(0.01, k);
+                    wantLookY = actLookY / Math.Max(0.01, k);
+                }
+                else if (targetPose == "reading")
+                {
+                    double linePhase = (t * 0.42) % 1.0;
+                    wantLookX = Lerp(-8.5, 8.5, EaseInOutCubic(Math.Min(1.0, linePhase / 0.86)));
+                    wantLookY = 8.2 + (((int)(t * 0.42) % 2 == 0) ? -1.0 : 1.5);
+                }
+                else
+                {
+                    NativeWin32.POINT curPt;
+                    NativeWin32.GetCursorPos(out curPt);
+                    double mx = curPt.X / dpi - Left;
+                    double my = curPt.Y / dpi - Top;
+                    double dx = mx - drawCx, dy = my - drawCy;
+                    double dist = Math.Sqrt(dx * dx + dy * dy);
+                    if (targetPose == "brain")
+                    {
+                        double dirX = dist > 1 ? dx / dist : 0;
+                        double dirY = dist > 1 ? dy / dist : -1;
+                        wantLookX = Clamp(dirX * 10.0, -12.0, 12.0);
+                        wantLookY = Clamp(-13.0 + dirY * 5.0, -16.0, -5.0);
+                    }
+                    else if (dist > 1 && dist < 560)
+                    {
+                        double reach = Clamp(dist / (S * 1.1), 0, 1);
+                        wantLookX = (dx / dist) * 13.5 * reach;
+                        wantLookY = (dy / dist) * 11.5 * reach;
+                    }
+                    else
+                    {
+                        wantLookX = _saccadeX + Math.Sin(t * 1.3) * 1.2;
+                        wantLookY = _saccadeY + Math.Cos(t * 1.1) * 0.8;
+                    }
+                }
+                double gazeLerp = Math.Min(1.0, dt * 13.0);
+                _eyeLookX += (wantLookX - _eyeLookX) * gazeLerp;
+                _eyeLookY += (wantLookY - _eyeLookY) * gazeLerp;
 
                 bool isDocked = _state.DockEdge != "none";
-                bool performingOnRig = _idleActName != "none" && targetPose == "rig";
-                string rigMood = isDocked ? "good" : (performingOnRig ? (_idleActName == "happy_hop" ? "energetic" : "good") : mood);
+                double moodSx = 1.0, moodSy = 1.0, moodBobY = 0.0, moodShiftX = 0.0, moodTiltDeg = 0.0;
+                double tiredSighAlpha = 0.0, tiredSighProg = 0.0, sleepBreathPhase = 0.0, weakSoulLift = 0.0;
+                double hw = _hoverWave;
+                bool isAirDragging = _dragging && _dragMoved;
+                double purrAmt = Clamp(_pettingEnergy * 1.4, 0, 1);
+                double gazeLeanDeg = Clamp(_eyeLookX * 0.19, -3.2, 3.2);
 
-                double sx = (1.0 + breath * breathAmp + stage1 * 0.09) * mSx * actScX;
-                double sy = (1.0 - breath * breathAmp - stage1 * 0.11) * mSy * actScY;
-                double bobY = (isDocked ? 0 : (rigMood == "energetic" ? -Math.Abs(Math.Sin(t * 3.1)) * 6.5 : (targetPose != "rig" ? 0 : Math.Sin(t * 2.0) * 2.0))) - actHop - rechargeHop + mTuckY * k;
-                double tiltDeg = (isDocked ? 0 : (rigMood == "confused" ? 6.5 + Math.Sin(t * 1.4) * 1.8 : (targetPose != "rig" ? 0 : Math.Sin(t * 1.3) * 1.4))) + actTiltDeg + mTiltDeg;
+                Func<double, double, double, double, double> limbBurstEnv = (tt, period, activeFrac, phase) =>
+                {
+                    double cyc = (((tt + phase) % period) + period) % period / period;
+                    if (cyc >= activeFrac) return 0.0;
+                    double uu = cyc / activeFrac;
+                    return Smoothstep(0.0, 0.22, uu) * (1.0 - Smoothstep(0.76, 1.0, uu));
+                };
+
+                if (!isDocked && _idleActName == "none")
+                {
+                    if (isAirDragging)
+                    {
+                        moodSx = 0.94; moodSy = 1.07; moodBobY = -6.0;
+                        moodTiltDeg = Clamp((cursorLocalX - drawCx) * 0.16, -8.0, 8.0);
+                    }
+                    else if (targetPose == "energetic")
+                    {
+                        double burst = Math.Max(limbBurstEnv(t, 5.4, 0.45, 0.4), hw);
+                        double bCalm = Math.Sin(t * 2.4);
+                        double hopRate = 1.65 + hw * 0.55;
+                        double cyc = (t * hopRate) % 1.0;
+                        double odd = ((int)(t * hopRate) % 2 == 0) ? 1.0 : -1.0;
+                        double hSx = 1.0, hSy = 1.0, hBob = 0.0, hTilt = 0.0, hShiftX = 0.0;
+                        if (cyc < 0.22)
+                        {
+                            double sq = Math.Sin((cyc / 0.22) * Math.PI);
+                            hSx = 1.0 + sq * (0.11 + hw * 0.04);
+                            hSy = 1.0 - sq * (0.12 + hw * 0.04);
+                            hBob = 0.0;
+                        }
+                        else
+                        {
+                            double air = (cyc - 0.22) / 0.78;
+                            double arc = Math.Sin(air * Math.PI);
+                            hBob = -arc * (14.5 + hw * 7.0);
+                            hSx = 1.0 - arc * 0.06;
+                            hSy = 1.0 + arc * 0.08;
+                            hTilt = odd * arc * (3.2 + hw * 1.5);
+                            hShiftX = odd * arc * 1.8;
+                        }
+                        moodSx = Lerp(1.0 + bCalm * 0.026, hSx, burst);
+                        moodSy = Lerp(1.0 - bCalm * 0.026, hSy, burst);
+                        moodBobY = Lerp(0.0, hBob, burst);
+                        moodTiltDeg = Lerp(0.0, hTilt, burst);
+                        moodShiftX = hShiftX * burst;
+                    }
+                    else if (targetPose == "good" || targetPose == "brain")
+                    {
+                        double asymB = Math.Pow((Math.Sin(t * 2.2) + 1.0) * 0.5, 1.45) * 2.0 - 1.0;
+                        double burst = limbBurstEnv(t, 6.4, 0.34, 0.8);
+                        moodSx = 1.0 + asymB * 0.026 + purrAmt * 0.045;
+                        moodSy = 1.0 - asymB * 0.024 - purrAmt * 0.042 + hw * 0.022;
+                        moodBobY = -Math.Abs(Math.Sin(t * 4.2)) * 2.6 * burst;
+                        moodTiltDeg = gazeLeanDeg + (targetPose == "good" ? hw * -2.6 : 0.0);
+                    }
+                    else if (targetPose == "reading")
+                    {
+                        double b = Math.Sin(t * 2.0);
+                        moodSx = 1.0 + b * 0.022 + purrAmt * 0.035; moodSy = 1.0 - b * 0.022 - purrAmt * 0.032;
+                        moodTiltDeg = gazeLeanDeg * 0.65;
+                    }
+                    else if (targetPose == "tired")
+                    {
+                        double nodCyc = (t % 3.2) / 3.2;
+                        double nodAmt = 0.0, jolt = 0.0;
+                        if (nodCyc < 0.66) nodAmt = EaseInOutCubic(nodCyc / 0.66);
+                        else if (nodCyc < 0.84) { double jp = (nodCyc - 0.66) / 0.18; nodAmt = 1.0 - EaseOutCubic(jp); jolt = Math.Sin(jp * Math.PI); }
+                        double awakeF = 1.0 - hw * 0.85;
+                        double slowB = Math.Sin(t * 1.9);
+                        moodSx = 1.0 + slowB * 0.028 + nodAmt * 0.055 * awakeF - jolt * 0.055;
+                        moodSy = 1.0 - slowB * 0.028 - nodAmt * 0.075 * awakeF + jolt * 0.09 + hw * 0.04;
+                        moodBobY = -jolt * 6.5;
+                        moodTiltDeg = nodAmt * 9.8 * awakeF - jolt * 3.0;
+                        if (nodCyc > 0.16 && nodCyc < 0.64 && hw < 0.4)
+                        {
+                            tiredSighProg = (nodCyc - 0.16) / 0.48;
+                            tiredSighAlpha = Math.Sin(tiredSighProg * Math.PI) * 0.88;
+                        }
+                    }
+                    else if (targetPose == "low")
+                    {
+                        double shCyc = (t % 3.8) / 3.8;
+                        double shiv = shCyc < 0.22 ? Math.Sin((shCyc / 0.22) * Math.PI) * (1.0 - hw) : 0.0;
+                        double b = Math.Sin(t * 2.4);
+                        moodShiftX = Math.Sin(t * 54.0) * 3.4 * shiv;
+                        moodSx = 1.0 + b * 0.022 - shiv * 0.04 + hw * 0.025;
+                        moodSy = 1.0 - b * 0.022 - shiv * 0.03 + hw * 0.025;
+                        moodTiltDeg = Math.Sin(t * 38.0) * 1.3 * shiv;
+                    }
+                    else if (targetPose == "weak")
+                    {
+                        double wCyc = (t % 3.4) / 3.4;
+                        double exhale = wCyc < 0.42 ? EaseInOutCubic(wCyc / 0.42) : (1.0 - EaseInOutCubic((wCyc - 0.42) / 0.58));
+                        moodSx = 1.0 + (0.075 - exhale * 0.10);
+                        moodSy = 1.0 - (0.085 - exhale * 0.12);
+                        moodTiltDeg = hw * Math.Sin(t * 11.0) * 2.6;
+                        weakSoulLift = (1.0 - exhale) * 16.0 * (1.0 - hw * 0.78);
+                    }
+                    else if (targetPose == "depleted")
+                    {
+                        double sCyc = (t % 4.2) / 4.2;
+                        if (sCyc < 0.36) sleepBreathPhase = EaseInOutCubic(sCyc / 0.36);
+                        else if (sCyc < 0.46) sleepBreathPhase = 1.0;
+                        else sleepBreathPhase = 1.0 - EaseInOutCubic((sCyc - 0.46) / 0.54);
+                        moodSx = 1.0 - sleepBreathPhase * 0.032;
+                        moodSy = 1.0 + sleepBreathPhase * 0.065;
+                        moodTiltDeg = hw * Math.Sin(t * 7.5) * 1.8;
+                    }
+                }
+                else
+                {
+                    double b = Math.Sin(t * 2.4);
+                    moodSx = 1.0 + b * 0.022; moodSy = 1.0 - b * 0.022;
+                }
+
+                double sx = (moodSx + stage1 * 0.09) * mSx * actScX;
+                double sy = (moodSy - stage1 * 0.11) * mSy * actScY;
+                double bobY = moodBobY - actHop - rechargeHop + mJumpY * (S / 148.0);
+                double tiltDeg = (isDocked ? 0 : (mood == "confused" ? 5.8 + gazeLeanDeg * 0.6 : moodTiltDeg)) + actTiltDeg + mTiltDeg;
 
                 if (_state.DockEdge == "left") tiltDeg = Lerp(tiltDeg, 33.0, clingAmt);
                 else if (_state.DockEdge == "right") tiltDeg = Lerp(tiltDeg, -33.0, clingAmt);
                 else if (_state.DockEdge == "top") tiltDeg = Lerp(tiltDeg, 180.0, clingAmt);
 
                 if (_state.DockEdge == "none")
-                    dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(80, 0, 0, 0)), null, new Point(drawCx, drawCy + S * 0.43), S * (targetPose == "weak" || targetPose == "depleted" ? 0.43 : 0.33), S * 0.06);
+                {
+                    double airF = Clamp(-bobY / 58.0 + (isAirDragging ? 0.28 : 0.0), 0, 0.52);
+                    double shW = (targetPose == "weak" || targetPose == "depleted" ? 0.43 : 0.33) * (1.0 - airF * 0.42);
+                    dc.DrawEllipse(new SolidColorBrush(Color.FromArgb((byte)(80 * (1.0 - airF * 0.65)), 0, 0, 0)), null,
+                        new Point(drawCx + actShakeX + moodShiftX, drawCy + S * 0.43), S * shW, S * 0.06 * (1.0 - airF * 0.35));
+                }
 
+                // Plan A: Grounded Foot-Pivot (y = 466 -> +210*k from center) so feet stay glued to the ground!
+                double groundOffY = _state.DockEdge == "none" ? 210.0 * k : 0.0;
                 var petTransform = new TransformGroup();
+                petTransform.Children.Add(new TranslateTransform(0, -groundOffY));
                 petTransform.Children.Add(new ScaleTransform(sx, sy));
                 petTransform.Children.Add(new RotateTransform(tiltDeg));
-                petTransform.Children.Add(new TranslateTransform(drawCx + actShakeX, drawCy + bobY));
+                petTransform.Children.Add(new TranslateTransform(drawCx + actShakeX + moodShiftX, drawCy + bobY + groundOffY));
                 dc.PushTransform(petTransform);
 
                 Action<BitmapSource, double, double, double, double, double, double, double> drawSprite = (img, ox, oy, rotDeg, px, py, scx, scy) =>
@@ -1452,64 +2078,6 @@ namespace TokenPetApp
                 {
                     if (layerAlpha <= 0.01) return;
                     dc.PushOpacity(layerAlpha);
-                    if (poseKey != "rig")
-                    {
-                        if (poseKey == "tired" && _poseTiredBody != null && _poseTiredHandL != null && _poseTiredHandR != null)
-                        {
-                            drawSprite(_poseTiredBody, 0, 0, 0, 256, 468, 1, 1);
-                            bool isShy = _idleActName == "shy_peek";
-                            double fidget = Math.Sin(t * (isShy ? 4.8 : 2.3));
-                            double lDeg = (isShy ? -8.0 : 0.0) + fidget * (isShy ? 4.6 : 4.2);
-                            double rWaveDeg = _hoverWave * (12.6 + Math.Sin(t * 7.8) * 7.5);
-                            double rDeg = (isShy ? 8.0 : 0.0) - fidget * (isShy ? 4.6 : 4.2) + rWaveDeg;
-                            drawSprite(_poseTiredHandL, 0, Math.Sin(t * 2.3) * 2.5, lDeg, 164, 358, 1, 1);
-                            drawSprite(_poseTiredHandR, 0, Math.Cos(t * 2.3) * 2.5 - _hoverWave * 5.0, rDeg, 356, 358, 1, 1);
-                        }
-                        else if (poseKey == "low" && _poseLowBody != null && _poseLowHandL != null && _poseLowHandR != null)
-                        {
-                            drawSprite(_poseLowBody, 0, 0, 0, 256, 468, 1, 1);
-                            double swayL = Math.Sin(t * 2.1) * 10.5 + Math.Max(0, Math.Sin(t * 0.9)) * 4.5;
-                            double swayR = -Math.Sin(t * 2.1 + 0.7) * 10.5;
-                            double rWaveDeg = _hoverWave * (-36.5 + Math.Sin(t * 7.6) * 12.5);
-                            drawSprite(_poseLowHandL, 0, 0, swayL, 176, 376, 1, 1);
-                            drawSprite(_poseLowHandR, 0, -_hoverWave * 4.0, swayR + rWaveDeg, 342, 376, 1, 1);
-                        }
-                        else
-                        {
-                            BitmapSource pose = poseKey == "tired" ? _poseTired
-                                : (poseKey == "low" ? _poseLow
-                                : (poseKey == "weak" ? _poseWeak : _poseDepleted));
-                            drawSprite(pose, 0, 0, 0, 256, 468, 1, 1);
-                        }
-
-                        if (_idleActName == "shy_peek" && poseKey == "tired")
-                        {
-                            var blush = new SolidColorBrush(Color.FromArgb(90, 244, 114, 182));
-                            dc.DrawEllipse(blush, null, new Point(-78 * k, -6 * k), 20 * k, 11 * k);
-                            dc.DrawEllipse(blush, null, new Point(78 * k, -6 * k), 20 * k, 11 * k);
-                        }
-
-                        if ((poseKey == "low" || poseKey == "weak") && _idleActName == "none")
-                        {
-                            Color dCol = poseKey == "weak" ? ColorFromHex("#FF7979") : ColorFromHex("#F8D778");
-                            byte pa = (byte)(140 + 115 * Math.Sin(t * 4.2));
-                            double dy = poseKey == "weak" ? 148 * k : 118 * k;
-                            var dg = new RadialGradientBrush(Color.FromArgb(pa, dCol.R, dCol.G, dCol.B), Color.FromArgb(0, dCol.R, dCol.G, dCol.B));
-                            dc.DrawEllipse(dg, null, new Point(0, dy), 20 * k, 20 * k);
-                            dc.DrawEllipse(Brushes.White, null, new Point(0, dy), 3.8 * k, 3.8 * k);
-                        }
-                        else if (poseKey == "tired" && _idleActName == "none")
-                        {
-                            var dotBr = new SolidColorBrush(Color.FromArgb(205, 245, 245, 247));
-                            for (int i = 0; i < 3; i++)
-                            {
-                                double dy = Math.Sin(t * 3 - i * 0.7) * 4 * k;
-                                dc.DrawEllipse(dotBr, null, new Point((95 + i * 24) * k, (-215 + dy) * k), 5.5 * k, 5.5 * k);
-                            }
-                        }
-                        dc.Pop();
-                        return;
-                    }
 
                     if (rechargeFlash > 0.01)
                     {
@@ -1517,143 +2085,308 @@ namespace TokenPetApp
                         dc.DrawEllipse(rf, null, new Point(0, 0), S * 0.65, S * 0.65);
                     }
 
-                    double footDeg = (rigMood == "energetic" || _idleActName == "happy_hop") ? Math.Sin(t * 7.5) * 6.0 : 0;
-                    drawSprite(_imgFootL, 0, 0, footDeg, 200, 470, 1, 1);
-                    drawSprite(_imgFootR, 0, 0, -footDeg, 315, 470, 1, 1);
-                    drawSprite(_imgBody, 0, 0, 0, 256, 256, 1, 1);
-
-                    double furPuff = rigMood == "energetic" ? 1.04 : 1.0;
-                    drawSprite(_imgFurBack, 0, 0, 0, 256, 220, furPuff, furPuff);
-
-                    if (stage2 > 0.01)
+                    Action<string> drawLiveEyesAndMouth = (pk) =>
                     {
-                        double a2 = EaseOutCubic(stage2);
-                        var neb = new RadialGradientBrush(Color.FromArgb((byte)(235 * a2), 210, 198, 254), Color.FromArgb(0, 49, 46, 129));
-                        dc.DrawEllipse(neb, null, new Point(0, -106 * k), 125 * k, 120 * k);
-                        foreach (var st in _microStars)
+                        bool isObs = _state.Skin == "obsidian";
+                        bool isRead = pk == "reading";
+                        if (!isRead && pk != "good" && pk != "brain") return;
+
+                        double lcx = isRead ? 215 : (isObs ? 215 : 218);
+                        double lcy = isRead ? 230 : (isObs ? 215 : 229);
+                        double lrx = isRead ? 36 : (isObs ? 39 : 35);
+                        double lry = isRead ? 36 : (isObs ? 42 : 35);
+                        double lpx = 235;
+                        double lpy = isRead ? 229 : (isObs ? 213 : 230);
+
+                        double rcx = isRead ? 298 : (isObs ? 302 : 300);
+                        double rcy = isRead ? 220 : (isObs ? 206 : 218);
+                        double rrx = isRead ? 37 : (isObs ? 39 : 35);
+                        double rry = isRead ? 37 : (isObs ? 44 : 36);
+                        double rpx = isRead ? 280 : (isObs ? 285 : 282);
+                        double rpy = isRead ? 224 : (isObs ? 208 : 224);
+
+                        double prBase = (isRead ? 11.4 : (isObs ? 12.2 : 11.4)) * (1.0 + _hoverWave * 0.08 + (pk == "brain" ? 0.06 : 0.0));
+                        string lidHex = isObs ? "#1A1B24" : "#E64B08";
+                        string lashHex = isObs ? "#E5E7EB" : "#FFF4E6";
+                        bool happyJoy = (_pettingEnergy > 0.16) || (_idleActName == "happy_hop" && _idleActDur > 0.1 && _idleActT / _idleActDur > 0.18 && _idleActT / _idleActDur < 0.78);
+
+                        DrawLiveSingleEye(dc, (lcx - 256) * k, (lcy - 256) * k, lrx * k, lry * k, (lpx - 256 + _eyeLookX) * k, (lpy - 256 + _eyeLookY) * k, prBase * k, k, actLid, happyJoy, lidHex, lashHex);
+                        DrawLiveSingleEye(dc, (rcx - 256) * k, (rcy - 256) * k, rrx * k, rry * k, (rpx - 256 + _eyeLookX) * k, (rpy - 256 + _eyeLookY) * k, prBase * k, k, actLid, happyJoy, lidHex, lashHex);
+
+                        if ((actYawn || rechargeMouth) && (pk == "good" || pk == "brain"))
                         {
-                            double tw = 0.4 + 0.6 * Math.Abs(Math.Sin(t * 3 + st[3]));
-                            double mx = Math.Cos(st[0]) * st[1] * 64 * k;
-                            double my = (-116 + Math.Sin(st[0]) * st[1] * 48) * k;
-                            dc.DrawEllipse(new SolidColorBrush(Color.FromArgb((byte)(235 * tw * a2), 255, 255, 255)), null, new Point(mx, my), st[2] * k * 1.7, st[2] * k * 1.7);
+                            double mx = 0;
+                            double my = ((isObs ? 268 : 278) - 256) * k;
+                            double rxM = (actYawn ? 11.5 : 8.5) * k;
+                            double ryM = (actYawn ? 15.5 : 10.5) * k;
+                            dc.DrawEllipse(BrushFromHex("#2B1520"), new Pen(BrushFromHex(lashHex), Math.Max(1.2, 2.2 * k)), new Point(mx, my + 2 * k), rxM, ryM);
+                            dc.DrawEllipse(BrushFromHex("#F472B6"), null, new Point(mx, my + ryM * 0.45), rxM * 0.72, ryM * 0.42);
+                        }
+                    };
+
+                    Action<string> drawLiveFeet = (pk) =>
+                    {
+                        if (pk == "good" || pk == "brain")
+                        {
+                            double fLDeg = 0, fRDeg = 0, fLY = 0, fRY = 0;
+                            if (isAirDragging)
+                            {
+                                double dng = Math.Sin(t * 14.0);
+                                fLDeg = dng * 15.0; fLY = 5.0;
+                                fRDeg = -dng * 15.0; fRY = 5.0;
+                            }
+                            else if (pk == "brain")
+                            {
+                                double bEnv = limbBurstEnv(t, 6.8, 0.28, 1.0);
+                                double bL = Math.Max(0, Math.Sin(t * 4.6)) * bEnv, bR = Math.Max(0, Math.Sin(t * 4.6 + Math.PI)) * bEnv;
+                                fLDeg = -11.5 * bL; fLY = -5.0 * bL;
+                                fRDeg = 11.5 * bR;  fRY = -5.0 * bR;
+                            }
+                            else if (_idleActName != "none")
+                            {
+                                double u = Clamp(_idleActT / Math.Max(0.1, _idleActDur), 0, 1);
+                                double env = Math.Sin(u * Math.PI);
+                                if (_idleActName == "happy_hop")
+                                {
+                                    double kick = Math.Sin(u * Math.PI * 3) * env;
+                                    fLDeg = -23.0 * Math.Abs(kick) - 8.0 * kick; fLY = -10.0 * env;
+                                    fRDeg = 23.0 * Math.Abs(kick) - 8.0 * kick;  fRY = -10.0 * env;
+                                }
+                                else if (_idleActName == "wave_hello")
+                                {
+                                    fLDeg = -19.5 * env; fLY = -8.0 * env;
+                                    fRDeg = 4.5 * Math.Sin(u * Math.PI * 6) * env;
+                                }
+                                else if (_idleActName == "stretch_yawn")
+                                {
+                                    fLDeg = 12.5 * env; fLY = 4.0 * env;
+                                    fRDeg = -12.5 * env; fRY = 4.0 * env;
+                                }
+                                else if (_idleActName == "chase_firefly")
+                                {
+                                    double runL = Math.Max(0, Math.Sin(t * 16.0)), runR = Math.Max(0, Math.Sin(t * 16.0 + Math.PI));
+                                    fLDeg = -19.5 * runL * env; fLY = -9.0 * runL * env;
+                                    fRDeg = 19.5 * runR * env;  fRY = -9.0 * runR * env;
+                                }
+                                else if (_idleActName == "fluff_shake")
+                                {
+                                    fLDeg = Math.Sin(t * 30.0) * 16.0 * env; fLY = -5.0 * env;
+                                    fRDeg = -Math.Sin(t * 30.0) * 16.0 * env; fRY = -5.0 * env;
+                                }
+                                else if (_idleActName == "doze_nod")
+                                {
+                                    double jolt = u > 0.70 ? Math.Sin(((u - 0.70) / 0.30) * Math.PI) : 0.0;
+                                    fLDeg = -22.0 * jolt; fLY = -9.0 * jolt;
+                                    fRDeg = 22.0 * jolt;  fRY = -9.0 * jolt;
+                                }
+                                else
+                                {
+                                    double tapL = Math.Max(0, Math.Sin(t * 7.5)), tapR = Math.Max(0, Math.Sin(t * 7.5 + Math.PI));
+                                    fLDeg = -14.0 * tapL * env; fLY = -6.0 * tapL * env;
+                                    fRDeg = 14.0 * tapR * env;  fRY = -6.0 * tapR * env;
+                                }
+                            }
+                            else
+                            {
+                                double bEnv = limbBurstEnv(t, 6.4, 0.33, 0.8);
+                                double march = Math.Sin(t * 4.2);
+                                double stepL = Math.Max(0, march) * bEnv, stepR = Math.Max(0, -march) * bEnv;
+                                fLDeg = -15.0 * stepL - hw * 10.0; fLY = -6.5 * stepL - hw * 3.8;
+                                fRDeg = 15.0 * stepR + hw * Math.Sin(t * 9.5) * 8.0; fRY = -6.5 * stepR;
+                            }
+                            drawSprite(GetSkinSprite("footLeft"), 0, fLY, fLDeg, 212, 444, 1, 1);
+                            drawSprite(GetSkinSprite("footRight"), 0, fRY, fRDeg, 300, 444, 1, 1);
+                        }
+                        else if (pk == "energetic")
+                        {
+                            double bEnv = Math.Max(limbBurstEnv(t, 5.4, 0.45, 0.4), hw);
+                            double spd = 7.6 + hw * 3.4;
+                            double kick = Math.Sin(t * spd) * bEnv;
+                            double pumpL = (Math.Sin(t * spd) * 15.0 - 7.0) * bEnv + Math.Sin(t * 2.4) * 2.2;
+                            double pumpR = (Math.Sin(t * spd + Math.PI * 0.85) * 15.0 + 7.0) * bEnv - Math.Sin(t * 2.4) * 2.2;
+                            drawSprite(GetSkinSprite("energeticHandL"), -4.0 * bEnv, -Math.Abs(kick) * 5.0, pumpL, 168, 320, 1, 1);
+                            drawSprite(GetSkinSprite("energeticHandR"), 4.0 * bEnv, -Math.Abs(kick) * 5.0, pumpR, 346, 304, 1, 1);
+                            drawSprite(GetSkinSprite("energeticFootL"), 0, -Math.Max(0, kick) * 8.0, -17.0 * kick, 206, 408, 1, 1);
+                            drawSprite(GetSkinSprite("energeticFootR"), 0, -Math.Max(0, -kick) * 8.0, -17.0 * kick, 316, 396, 1, 1);
+                        }
+                        else if (pk == "low")
+                        {
+                            double shCyc = (t % 3.8) / 3.8;
+                            double shiv = shCyc < 0.22 ? Math.Sin((shCyc / 0.22) * Math.PI) * (1.0 - hw) : 0.0;
+                            double pL = Math.Max(0, Math.Sin(t * 24.0)) * shiv;
+                            double pR = Math.Max(0, Math.Sin(t * 24.0 + Math.PI)) * shiv;
+                            drawSprite(GetSkinSprite("lowFootL"), 0, -6.5 * pL, -15.0 * pL, 212, 446, 1, 1);
+                            drawSprite(GetSkinSprite("lowFootR"), 0, -6.5 * pR, 15.0 * pR, 300, 446, 1, 1);
+                        }
+                    };
+
+                    Action<string> drawLiveArms = (pk) =>
+                    {
+                        if (pk != "good" && pk != "brain") return;
+                        double bEnv = limbBurstEnv(t, 6.4, 0.33, 0.8);
+                        double idleSway = Math.Sin(t * 4.2) * 12.6 * bEnv + Math.Sin(t * 1.9) * 1.8;
+                        double armL = idleSway + actHandL;
+                        double armR = idleSway + actHandR;
+                        double ly = Math.Abs(idleSway) * -0.55 + actHandLY;
+                        double ry = Math.Abs(idleSway) * -0.55 + actHandRY;
+
+                        if (isAirDragging)
+                        {
+                            armL = 42.0 + Math.Sin(t * 12.0) * 9.0;
+                            armR = -42.0 - Math.Sin(t * 12.0) * 9.0;
+                            ly = -8.0; ry = -8.0;
+                        }
+                        else if (pk == "brain")
+                        {
+                            double awe = partEase;
+                            double bSw = limbBurstEnv(t, 6.8, 0.28, 1.0);
+                            armL = 103.0 * awe + (Math.Sin(t * 3.6) * 8.0 * bSw + Math.Sin(t * 1.6) * 1.8) * awe;
+                            armR = -103.0 * awe - (Math.Sin(t * 3.6 + 0.7) * 8.0 * bSw + Math.Sin(t * 1.6) * 1.8) * awe;
+                            ly = -14.0 * awe;
+                            ry = -14.0 * awe;
+                        }
+                        else if (_hoverWave > 0.02 && _idleActName == "none")
+                        {
+                            armR = (-119.0 + Math.Sin(t * 12.5) * 20.5) * hw + armR * (1.0 - hw);
+                            ry = -18.0 * hw;
+                            armL = (16.0 + Math.Sin(t * 5.0) * 6.0) * hw + armL * (1.0 - hw);
+                        }
+
+                        double liftL = Clamp(armL / 100.0, 0, 1);
+                        double liftR = Clamp(-armR / 100.0, 0, 1);
+                        drawSprite(GetSkinSprite("handLeft"), -liftL * 8.0, ly * 0.45 - liftL * 10.0, armL, 160, 352, 1, 1);
+                        drawSprite(GetSkinSprite("handRight"), liftR * 8.0, ry * 0.45 - liftR * 10.0, armR, 352, 352, 1, 1);
+                    };
+
+                    if (poseKey == "brain")
+                    {
+                        if (stage2 > 0.01)
+                        {
+                            double a2 = EaseOutCubic(stage2);
+                            var neb = new RadialGradientBrush(Color.FromArgb((byte)(235 * a2), 224, 242, 254), Color.FromArgb(0, 129, 140, 248));
+                            dc.DrawEllipse(neb, null, new Point(0, -104 * k), 148 * k, 138 * k);
+                            foreach (var st in _microStars)
+                            {
+                                double tw = 0.4 + 0.6 * Math.Abs(Math.Sin(t * 3 + st[3]));
+                                double mx = Math.Cos(st[0]) * st[1] * 68 * k;
+                                double my = (-118 + Math.Sin(st[0]) * st[1] * 50) * k;
+                                dc.DrawEllipse(new SolidColorBrush(Color.FromArgb((byte)(235 * tw * a2), 255, 255, 255)), null, new Point(mx, my), st[2] * k * 1.7, st[2] * k * 1.7);
+                            }
+                        }
+                        double peelDeg = partEase * 13.0;
+                        double peelSpread = partEase * 5;
+                        double puff1 = 1 + stage1 * 0.04;
+                        drawLiveFeet("brain");
+                        drawSprite(GetSkinSprite("brainTopLeft"), -peelSpread, partEase * 2, -peelDeg, 182, 194, puff1, puff1);
+                        drawSprite(GetSkinSprite("brainTopRight"), peelSpread, partEase * 2, peelDeg, 330, 194, puff1, puff1);
+                        drawSprite(GetSkinSprite("brainLower"), 0, 0, 0, 256, 468, 1, 1);
+                        drawLiveEyesAndMouth("brain");
+                        drawLiveArms("brain");
+                    }
+                    else
+                    {
+                        drawLiveFeet(poseKey);
+                        drawSprite(GetSkinSprite(poseKey), 0, 0, 0, 256, 468, 1, 1);
+                        if (poseKey == "good" || poseKey == "reading") drawLiveEyesAndMouth(poseKey);
+                        if (poseKey == "good") drawLiveArms("good");
+
+                        if (purrAmt > 0.12 || poseKey == "energetic" || (poseKey == "low" && (_idleActName == "shy_peek" || hw > 0.15)))
+                        {
+                            double ba = Math.Max(purrAmt * 0.44, Math.Max(poseKey == "energetic" ? (0.18 + 0.12 * Math.Sin(t * 5.2)) : 0.0,
+                                poseKey == "low" ? Math.Max(_idleActName == "shy_peek" ? 0.36 : 0.0, hw * 0.38) : 0.0));
+                            var blush = new SolidColorBrush(Color.FromArgb((byte)(ba * 255), 244, 114, 182));
+                            dc.DrawEllipse(blush, null, new Point(-78 * k, -16 * k), 20 * k, 11 * k);
+                            dc.DrawEllipse(blush, null, new Point(78 * k, -16 * k), 20 * k, 11 * k);
+                        }
+
+                        if (poseKey == "tired" && _idleActName == "none")
+                        {
+                            var dotBr = new SolidColorBrush(Color.FromArgb(215, 245, 245, 247));
+                            for (int i = 0; i < 3; i++)
+                            {
+                                double dy = Math.Sin(t * 3.2 - i * 0.7) * 5 * k;
+                                dc.DrawEllipse(dotBr, null, new Point((102 + i * 24) * k, (-198 + dy) * k), 5.2 * k, 5.2 * k);
+                            }
+                            if (tiredSighAlpha > 0.02)
+                            {
+                                double sxP = (58 + tiredSighProg * 76) * k, syP = (8 - tiredSighProg * 36) * k, srP = (18 + tiredSighProg * 18) * k;
+                                var sighBr = new SolidColorBrush(Color.FromArgb((byte)(tiredSighAlpha * 195), 241, 245, 249));
+                                dc.DrawEllipse(sighBr, null, new Point(sxP, syP), srP, srP);
+                                dc.DrawEllipse(sighBr, null, new Point(sxP + srP * 0.72, syP - srP * 0.28), srP * 0.74, srP * 0.74);
+                                dc.DrawEllipse(sighBr, null, new Point(sxP - srP * 0.52, syP + srP * 0.22), srP * 0.58, srP * 0.58);
+                            }
+                        }
+
+                        if (poseKey == "low" && _idleActName == "none")
+                        {
+                            byte ga = (byte)((0.45 + 0.55 * Math.Abs(Math.Sin(t * 5.8))) * (1.0 - hw * 0.6) * 255);
+                            DrawStar(dc, -32 * k, -26 * k, 11.5 * k, ColorFromHex("#E0F2FE"), ga);
+                            DrawStar(dc, 32 * k, -28 * k, 11.5 * k, ColorFromHex("#E0F2FE"), ga);
+                        }
+
+                        if (poseKey == "weak" && _idleActName == "none")
+                        {
+                            double soulX = (78 + Math.Sin(t * 2.1) * 14) * k;
+                            double soulY = (-138 - weakSoulLift * 2.6 + Math.Cos(t * 1.9) * 8) * k;
+                            var tetherPen = new Pen(new SolidColorBrush(Color.FromArgb(120, 224, 231, 255)), Math.Max(1.4, 4.4 * k)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+                            DrawArcStroke(dc, tetherPen, 28 * k, -34 * k, (52 + Math.Sin(t * 3.5) * 14) * k, (-86 - weakSoulLift) * k, soulX, soulY + 18 * k);
+                            var sg = new RadialGradientBrush(Color.FromArgb(230, 241, 245, 255), Color.FromArgb(0, 196, 181, 253));
+                            dc.DrawEllipse(sg, null, new Point(soulX, soulY), 44 * k, 44 * k);
+                            dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(238, 244, 247, 255)), null, new Point(soulX, soulY), 22 * k, 27 * k);
+                            var gEye = BrushFromHex("#1E2233");
+                            dc.DrawEllipse(gEye, null, new Point(soulX - 7 * k, soulY - 4 * k), 3.2 * k, 3.2 * k);
+                            dc.DrawEllipse(gEye, null, new Point(soulX + 7 * k, soulY - 4 * k), 3.2 * k, 3.2 * k);
+                            dc.DrawEllipse(gEye, null, new Point(soulX, soulY + 6 * k), 3.0 * k, 4.0 * k);
+                            dc.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromArgb(82, 254, 240, 138)), Math.Max(1.0, 2.2 * k)), new Point(-28 * k, -104 * k), 88 * k, 22 * k);
+                            for (int di = 0; di < 3; di++)
+                            {
+                                double da = t * 2.6 + (di * Math.PI * 2.0) / 3.0;
+                                DrawStar(dc, (-28 + Math.Cos(da) * 88) * k, (-104 + Math.Sin(da) * 22) * k, (15.5 + Math.Sin(da) * 3.5) * k, ColorFromHex(di == 0 ? "#FEF08A" : (di == 1 ? "#FDE68A" : "#E9D5FF")), 242);
+                            }
+                        }
+
+                        if (poseKey == "depleted" && _idleActName == "none")
+                        {
+                            double br = (14 + (1.0 - sleepBreathPhase) * 24) * k;
+                            double bx = 56 * k + br * 0.45, by = 48 * k - br * 0.35;
+                            var bBr = new RadialGradientBrush
+                            {
+                                GradientOrigin = new Point(0.30, 0.30),
+                                GradientStops = new GradientStopCollection
+                                {
+                                    new GradientStop(Color.FromArgb(165, 255, 255, 255), 0.0),
+                                    new GradientStop(Color.FromArgb(88, 196, 181, 253), 0.55),
+                                    new GradientStop(Color.FromArgb(158, 221, 214, 254), 1.0)
+                                }
+                            };
+                            dc.DrawEllipse(bBr, new Pen(new SolidColorBrush(Color.FromArgb(205, 238, 242, 255)), Math.Max(1.2, 2.2 * k)), new Point(bx, by), br, br);
+                            dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(230, 255, 255, 255)), null, new Point(bx - br * 0.32, by - br * 0.32), br * 0.24, br * 0.16);
                         }
                     }
-
-                    drawSprite(_imgFurLower, 0, 0, 0, 256, 230, furPuff, furPuff);
-                    double peelDeg = partEase * 28.5;
-                    double peelSpread = partEase * 18;
-                    double puff1 = 1 + stage1 * 0.06;
-                    drawSprite(_imgFurTopL, -peelSpread, 0, -peelDeg, 168, 196, puff1, puff1);
-                    drawSprite(_imgFurTopR, peelSpread, 0, peelDeg, 344, 196, puff1, puff1);
-
-                    double baseHandAmp = rigMood == "energetic" ? 20.5 : 9.8;
-                    double baseHandSpd = rigMood == "energetic" ? 5.2 : 2.4;
-                    double lHRot = Math.Sin(t * baseHandSpd) * baseHandAmp + actHandL;
-                    double rHRot = -Math.Sin(t * baseHandSpd + 0.5) * baseHandAmp + actHandR;
-                    double lHY = actHandLY, rHY = actHandRY;
-
-                    if (rigMood == "confused" && _idleActName == "none")
-                    {
-                        lHRot = 30.0 + Math.Sin(t * 2.6) * 5.8;
-                        lHY = -10.0;
-                    }
-                    if (_hoverWave > 0.01 && stage2 < 0.05)
-                    {
-                        double waveDeg = -110.0 + Math.Sin(t * 9.2) * 19.5;
-                        rHRot = Lerp(rHRot, waveDeg, _hoverWave);
-                        rHY = Lerp(rHY, -20.0, _hoverWave);
-                        lHRot = Lerp(lHRot, 12.5 + Math.Sin(t * 3.0) * 4.5, _hoverWave);
-                    }
-                    if (_pettingEnergy > 0.25 && stage2 < 0.05)
-                    {
-                        double pe = Clamp(_pettingEnergy, 0, 1);
-                        lHRot = Lerp(lHRot, 45.0 + Math.Sin(t * 8.0) * 9.0, pe);
-                        rHRot = Lerp(rHRot, -45.0 - Math.Sin(t * 8.0) * 9.0, pe);
-                        lHY = Lerp(lHY, -14.0, pe);
-                        rHY = Lerp(rHY, -14.0, pe);
-                    }
-                    if (stage2 > 0.1)
-                    {
-                        lHRot = Lerp(lHRot, 88, partEase); rHRot = Lerp(rHRot, -88, partEase);
-                        lHY = -partEase * 46; rHY = -partEase * 46;
-                    }
-                    else if (clingAmt > 0.25)
-                    {
-                        lHRot = 66 * clingAmt; rHRot = -66 * clingAmt;
-                        lHY = -28 * clingAmt; rHY = -28 * clingAmt;
-                    }
-                    drawSprite(_imgHandL, 0, lHY, lHRot, 166, 392, 1, 1);
-                    drawSprite(_imgHandR, 0, rHY, rHRot, 348, 392, 1, 1);
-
-                    double scSway = Math.Sin(t * 2.1 - 0.5) * 2.4 + actScarfDeg;
-                    drawSprite(_imgScarf, 0, 0, scSway, 256, 370, 1, 1);
 
                     var ps = GetDict(_summary, "petState");
                     var secAlerts = ps != null && ps.ContainsKey("secondaryAlerts") ? ps["secondaryAlerts"] as ArrayList : null;
                     string scarfDotHex = null;
                     if (isDocked && (mood == "depleted" || mood == "weak")) scarfDotHex = "#FF7979";
                     else if (isDocked && (mood == "low" || mood == "tired")) scarfDotHex = "#F8D778";
-                    else if (secAlerts != null && secAlerts.Count > 0) scarfDotHex = GetStr(secAlerts[0] as Dictionary<string, object>, "color", "#65E6B5");
+                    else if ((poseKey == "low" || poseKey == "weak") && _idleActName == "none") scarfDotHex = poseKey == "weak" ? "#FF7979" : "#F8D778";
+                    else if (secAlerts != null && secAlerts.Count > 0 && poseKey != "depleted") scarfDotHex = GetStr(secAlerts[0] as Dictionary<string, object>, "color", "#65E6B5");
                     if (!string.IsNullOrEmpty(scarfDotHex))
                     {
                         Color dCol = ColorFromHex(scarfDotHex);
                         byte pa = (byte)(140 + 115 * Math.Sin(t * 4.2));
+                        double dy = poseKey == "weak" ? 142 * k : 82 * k;
                         var dg = new RadialGradientBrush(Color.FromArgb(pa, dCol.R, dCol.G, dCol.B), Color.FromArgb(0, dCol.R, dCol.G, dCol.B));
-                        dc.DrawEllipse(dg, null, new Point(0, 128 * k), 20 * k, 20 * k);
-                        dc.DrawEllipse(Brushes.White, null, new Point(0, 128 * k), 4 * k, 4 * k);
+                        dc.DrawEllipse(dg, null, new Point(0, dy), 20 * k, 20 * k);
+                        dc.DrawEllipse(Brushes.White, null, new Point(0, dy), 3.8 * k, 3.8 * k);
                     }
 
-                    double eScale = 1 + stage1 * 0.14 + joltAlpha * 0.12;
-                    double lEx = (199 - 256) * k, lEy = (230 - 256) * k, lRx = 52 * k * eScale, lRy = 57 * k * eScale;
-                    double rEx = (314 - 256) * k, rEy = (233 - 256) * k, rRx = 53 * k * eScale, rRy = 54 * k * eScale;
-
-                    double lookX = 0, lookY = 0;
-                    if (_rechargeActive && _rechargeT < 0.75) { lookX = 4 * k; lookY = -18 * k; }
-                    else if (stage1 > 0.1 || stage2 > 0.05) { lookX = 0; lookY = -20 * k * Math.Max(stage1, stage2); }
-                    else if (hasActLook) { lookX = actLookX; lookY = actLookY; }
-                    else
-                    {
-                        double dx = cursorLocalX - drawCx, dy = cursorLocalY - drawCy;
-                        double dist = Math.Sqrt(dx * dx + dy * dy);
-                        if (dist > 1)
-                        {
-                            double mag = Math.Min(1.0, dist / 280.0);
-                            lookX = (dx / dist) * 16 * k * mag;
-                            lookY = (dy / dist) * 15 * k * mag;
-                        }
-                    }
-
-                    bool happySquint = _pettingEnergy > 0.35 || _idleActName == "happy_hop";
-                    if (happySquint)
-                    {
-                        var pen = new Pen(BrushFromHex("#FBF9F1"), Math.Max(2.0, 7.2 * k)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-                        DrawArcStroke(dc, pen, lEx - 26 * k, lEy + 8 * k, lEx, lEy - 18 * k, lEx + 26 * k, lEy + 8 * k);
-                        DrawArcStroke(dc, pen, rEx - 26 * k, rEy + 8 * k, rEx, rEy - 18 * k, rEx + 26 * k, rEy + 8 * k);
-                    }
-                    else
-                    {
-                        DrawSingleEye(dc, lEx, lEy, lRx, lRy, lookX, lookY, k, rigMood, stage2, actLid, true);
-                        DrawSingleEye(dc, rEx, rEy, rRx, rRy, lookX, lookY, k, rigMood, stage2, actLid, false);
-                    }
-
-                    double mouthY = (264 - 256) * k;
-                    var mPen = new Pen(BrushFromHex("#FBF9F1"), Math.Max(1.5, 3.6 * k)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-                    if (rechargeMouth || stage1 > 0.25 || actYawn)
-                    {
-                        if (actYawn) dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(230, 244, 152, 168)), null, new Point(0, mouthY + 6 * k), 13 * k, 17 * k);
-                        else dc.DrawEllipse(null, mPen, new Point(0, mouthY + 4 * k), 9 * k, 12 * k);
-                    }
-                    else if (rigMood == "energetic" || happySquint)
-                        DrawArcStroke(dc, mPen, -11 * k, mouthY + 4 * k, 0, mouthY + 16 * k, 11 * k, mouthY + 4 * k);
-                    else
-                        DrawArcStroke(dc, mPen, -11 * k, mouthY + 16 * k, 0, mouthY - 10 * k, 11 * k, mouthY + 16 * k);
-
-                    if (stage2 < 0.15 && rigMood == "confused")
+                    if (stage2 < 0.15 && mood == "confused")
                     {
                         var ft = new FormattedText("?", System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
                             new Typeface("Segoe UI"), Math.Max(14, 48 * k), BrushFromHex("#F8D778"), dpi);
                         ft.SetFontWeight(FontWeights.Bold);
-                        dc.DrawText(ft, new Point(-ft.Width * 0.5, (-282 + Math.Sin(t * 2.8) * 6) * k));
+                        dc.DrawText(ft, new Point(-ft.Width * 0.5, (-262 + Math.Sin(t * 2.8) * 6) * k));
                     }
                     dc.Pop();
                 };
@@ -1662,13 +2395,20 @@ namespace TokenPetApp
                 {
                     if (prevAlpha > 0.01) drawPoseLayer(_morphPrevPose, prevAlpha);
                     if (curAlpha > 0.01) drawPoseLayer(_morphCurPose, curAlpha);
-                    DrawFluffPuffCloud(dc, k, puffAlpha, puffExpand, t);
                 }
                 else
                 {
                     drawPoseLayer(_morphCurPose, 1.0);
                 }
                 dc.Pop(); // end petTransform
+
+                // Un-squashed 3D Spin-Hop stardust ribbons & landing shockwave around the pet!
+                if (_morphT < 1.0 && _morphKind == "spin")
+                {
+                    dc.PushTransform(new TranslateTransform(drawCx + actShakeX + moodShiftX, drawCy + bobY));
+                    DrawMagicSpinRibbon(dc, k, _morphT, ribbonAlpha, landPulse, t, _state.Skin == "orange");
+                    dc.Pop();
+                }
 
                 // Startled ! mark for doze_nod & dream bubble for sleep_bubble (all 6 moods!)
                 if (joltAlpha > 0.05)
@@ -1776,43 +2516,59 @@ namespace TokenPetApp
             }
         }
 
-        private void DrawSingleEye(DrawingContext dc, double ex, double ey, double rx, double ry, double lookX, double lookY, double k, string mood, double stage2, double actLid, bool isLeft)
+        private void DrawLiveSingleEye(DrawingContext dc, double ex, double ey, double rx, double ry, double rawPx, double rawPy, double pr, double k, double actLid, bool happyJoy, string lidHex, string lashHex)
         {
-            double lid = Math.Max(actLid, _blinkProg > 0 ? Math.Sin(_blinkProg * Math.PI) : 0);
-            if (mood == "tired") lid = Math.Max(lid, 0.38);
-            if (mood == "weak") lid = Math.Max(lid, 0.56);
-            if (mood == "depleted" && _peekTimer > 0) lid = Math.Max(lid, 0.52);
-            if (lid >= 0.82)
+            double lid = Clamp(Math.Max(actLid, _blinkProg > 0 ? Math.Sin(_blinkProg * Math.PI) : 0), 0, 1);
+            var clip = new EllipseGeometry(new Point(ex, ey), rx, ry);
+            dc.PushClip(clip);
+
+            if (happyJoy)
             {
-                var blinkPen = new Pen(BrushFromHex("#FBF9F1"), Math.Max(2.0, 6.2 * k)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-                DrawArcStroke(dc, blinkPen, ex - rx * 0.52, ey + ry * 0.04, ex, ey + ry * 0.28, ex + rx * 0.52, ey + ry * 0.04);
+                dc.DrawRectangle(BrushFromHex(lidHex), null, new Rect(ex - rx - 3, ey - ry - 3, rx * 2 + 6, ry * 2 + 6));
+                var joyPen = new Pen(BrushFromHex(lashHex), Math.Max(2.0, 5.0 * k)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+                DrawArcStroke(dc, joyPen, ex - rx * 0.56, ey + ry * 0.14, ex, ey - ry * 0.42, ex + rx * 0.56, ey + ry * 0.14);
+                dc.Pop();
                 return;
             }
 
-            var clip = new EllipseGeometry(new Point(ex, ey), rx, ry);
-            dc.PushClip(clip);
-            dc.DrawEllipse(BrushFromHex("#FBF9F1"), null, new Point(ex, ey), rx, ry);
-
-            double pr = (mood == "energetic" ? 12.5 : (mood == "low" ? 13 : 11)) * k;
-            dc.DrawEllipse(BrushFromHex("#0F0E14"), null, new Point(ex + lookX, ey + lookY), pr, pr);
-
-            if (mood != "weak")
+            if (lid >= 0.86)
             {
-                double hr = (mood == "energetic" || stage2 > 0.2 ? 4.4 : 3.2) * k;
-                dc.DrawEllipse(Brushes.White, null, new Point(ex + lookX - pr * 0.34, ey + lookY - pr * 0.34), hr, hr);
+                dc.DrawRectangle(BrushFromHex(lidHex), null, new Rect(ex - rx - 3, ey - ry - 3, rx * 2 + 6, ry * 2 + 6));
+                var blinkPen = new Pen(BrushFromHex(lashHex), Math.Max(1.8, 4.4 * k)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+                DrawArcStroke(dc, blinkPen, ex - rx * 0.56, ey + ry * 0.05, ex, ey + ry * 0.30, ex + rx * 0.56, ey + ry * 0.05);
+                dc.Pop();
+                return;
             }
 
-            if (lid > 0.01)
-                dc.DrawRectangle(BrushFromHex("#0D0B10"), null, new Rect(ex - rx - 4, ey - ry - 4, rx * 2 + 8, (ry * 2 + 8) * lid));
+            double dxE = (rawPx - ex) / Math.Max(1.0, rx - pr * 1.15);
+            double dyE = (rawPy - ey) / Math.Max(1.0, ry - pr * 1.15);
+            double normD = Math.Sqrt(dxE * dxE + dyE * dyE);
+            double px = normD > 1.0 ? ex + (rawPx - ex) / normD : rawPx;
+            double py = normD > 1.0 ? ey + (rawPy - ey) / normD : rawPy;
 
-            if (mood == "low")
+            dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(56, 20, 18, 28)), null, new Point(px, py + pr * 0.10), pr * 1.08, pr * 1.05);
+            var beadBr = new RadialGradientBrush
             {
-                var fig = new PathFigure { StartPoint = new Point(ex - rx - 4, ey - ry - 4) };
-                fig.Segments.Add(new LineSegment(new Point(ex + rx + 4, ey - ry - 4), true));
-                fig.Segments.Add(new LineSegment(new Point(isLeft ? ex - rx - 4 : ex + rx + 4, ey - ry * 0.18), true));
-                fig.IsClosed = true;
-                dc.DrawGeometry(BrushFromHex("#0D0B10"), null, new PathGeometry(new[] { fig }));
+                GradientOrigin = new Point(0.32, 0.30),
+                GradientStops = new GradientStopCollection
+                {
+                    new GradientStop(ColorFromHex("#3C3D4E"), 0.0),
+                    new GradientStop(ColorFromHex("#13141C"), 0.45),
+                    new GradientStop(ColorFromHex("#06060A"), 1.0)
+                }
+            };
+            dc.DrawEllipse(beadBr, null, new Point(px, py), pr, pr);
+            dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(245, 255, 255, 255)), null, new Point(px - pr * 0.30, py - pr * 0.32), pr * 0.30, pr * 0.25);
+            dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(142, 224, 242, 254)), null, new Point(px + pr * 0.30, py + pr * 0.30), pr * 0.12, pr * 0.12);
+
+            if (lid > 0.02)
+            {
+                double lidBot = ey - ry + (ry * 2.08) * lid;
+                dc.DrawRectangle(BrushFromHex(lidHex), null, new Rect(ex - rx - 4, ey - ry - 4, rx * 2 + 8, Math.Max(0, lidBot - (ey - ry - 4))));
+                var lashPen = new Pen(new SolidColorBrush(Color.FromArgb(72, 255, 255, 255)), Math.Max(1.2, 2.4 * k));
+                DrawArcStroke(dc, lashPen, ex - rx, lidBot, ex, lidBot + 5 * k, ex + rx, lidBot);
             }
+
             dc.Pop();
         }
 
@@ -1862,28 +2618,47 @@ namespace TokenPetApp
             SaveState();
         }
 
-        private static void DrawFluffPuffCloud(DrawingContext dc, double k, double puffAlpha, double puffExpand, double t)
+        private static void DrawMagicSpinRibbon(DrawingContext dc, double k, double m, double ribbonAlpha, double landPulse, double t, bool isOrange)
         {
-            if (puffAlpha <= 0.01) return;
-            double[,] lobes = new double[,]
+            if (ribbonAlpha <= 0.01 && landPulse <= 0.01) return;
+            Color c1 = ColorFromHex(isOrange ? "#FDE68A" : "#C4B5FD");
+            Color c2 = ColorFromHex(isOrange ? "#FDBA74" : "#BAE6FD");
+            if (ribbonAlpha > 0.01)
             {
-                { 0, 12, 126 }, { -78, 24, 82 }, { 78, 22, 84 },
-                { -54, -54, 78 }, { 56, -52, 76 }, { 0, -74, 74 },
-                { -42, 66, 66 }, { 44, 64, 66 }
-            };
-            byte a0 = (byte)(240 * puffAlpha);
-            byte a1 = (byte)(184 * puffAlpha);
-            for (int i = 0; i < lobes.GetLength(0); i++)
+                double spinAng = m * Math.PI * 2.8;
+                for (int r = 0; r < 2; r++)
+                {
+                    Color rc = r == 0 ? c1 : c2;
+                    byte ra = (byte)((r == 0 ? 205 : 155) * ribbonAlpha);
+                    double rx = (162 - r * 22) * k, ry = (44 - r * 8) * k, oy = (r == 0 ? -18 : 26) * k;
+                    double startA = spinAng + r * Math.PI;
+                    var fig = new PathFigure();
+                    for (int s = 0; s <= 12; s++)
+                    {
+                        double a = startA + (s / 12.0) * Math.PI * 0.85;
+                        Point pt = new Point(Math.Cos(a) * rx, oy + Math.Sin(a) * ry);
+                        if (s == 0) fig.StartPoint = pt;
+                        else fig.Segments.Add(new LineSegment(pt, true));
+                    }
+                    dc.PushTransform(new RotateTransform((r == 0 ? -14 : 12) + Math.Sin(spinAng) * 8));
+                    dc.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromArgb(ra, rc.R, rc.G, rc.B)), (r == 0 ? 4.0 : 2.6) * k) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, new PathGeometry(new[] { fig }));
+                    dc.Pop();
+                }
+                for (int i = 0; i < 6; i++)
+                {
+                    double a = spinAng * 1.15 + (i * Math.PI * 2.0) / 6.0;
+                    double sx = Math.Cos(a) * (128 + (i % 2) * 34) * k;
+                    double sy = Math.Sin(a) * (56 + (i % 3) * 18) * k - 10 * k;
+                    double sz = (4.2 + (i % 3) * 1.8) * k * (0.7 + 0.3 * Math.Sin(t * 14 + i));
+                    DrawStar(dc, sx, sy, sz, i % 2 == 0 ? Colors.White : c1, (byte)(240 * ribbonAlpha));
+                }
+            }
+            if (landPulse > 0.02)
             {
-                double jitter = Math.Sin(t * 9.0 + i * 1.7) * 5.0;
-                double cx = (lobes[i, 0] * puffExpand + jitter) * k;
-                double cy = (lobes[i, 1] * puffExpand) * k;
-                double r = lobes[i, 2] * Lerp(0.84, 1.10, puffExpand) * k;
-                var br = new RadialGradientBrush();
-                br.GradientStops.Add(new GradientStop(Color.FromArgb(a0, 13, 11, 16), 0.15));
-                br.GradientStops.Add(new GradientStop(Color.FromArgb(a1, 13, 11, 16), 0.62));
-                br.GradientStops.Add(new GradientStop(Color.FromArgb(0, 13, 11, 16), 1.0));
-                dc.DrawEllipse(br, null, new Point(cx, cy), r, r);
+                double prog = Clamp((m - 0.78) / 0.22, 0, 1);
+                byte la = (byte)((1.0 - prog) * 148);
+                dc.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromArgb(la, c1.R, c1.G, c1.B)), 2.5 * k * (1.0 - prog * 0.5)),
+                    new Point(0, 214 * k), (95 + prog * 115) * k, (22 + prog * 20) * k);
             }
         }
 
@@ -1914,9 +2689,22 @@ namespace TokenPetApp
             string statusBadge = _overrideMood == "live" && ps != null
                 ? MoodLabelCn(mood) + (ps.ContainsKey("effectivePercent") && ps["effectivePercent"] != null ? " " + ps["effectivePercent"] + "%" : "")
                 : "预览 · " + MoodLabelCn(mood);
-            string focusCur = ps != null ? GetStr(ps, "focusProvider", "auto") : "auto";
+            string focusCur = CurrentFocusTarget();
+            var planetOpts = new List<Tuple<string, string>>();
+            var curPlanets = CurrentPlanets();
+            if (curPlanets != null)
+            {
+                foreach (var obj in curPlanets)
+                {
+                    var d = obj as Dictionary<string, object>;
+                    if (d == null) continue;
+                    string pid = GetStr(d, "id", GetStr(d, "provider", ""));
+                    string sl = GetStr(d, "shortLabel", GetStr(d, "label", pid));
+                    planetOpts.Add(Tuple.Create(sl, pid));
+                }
+            }
 
-            var win = new AppleMenuWindow(this, wa, sx, sy, statusBadge, focusCur);
+            var win = new AppleMenuWindow(this, wa, sx, sy, statusBadge, focusCur, planetOpts);
             win.Closed += (s2, e2) => { if (_appleMenu == win) _appleMenu = null; };
             _appleMenu = win;
             win.Show();
@@ -1925,6 +2713,7 @@ namespace TokenPetApp
 
         private static string MoodLabelCn(string m)
         {
+            if (m == "reading") return "专注阅读";
             if (m == "energetic") return "能量充沛";
             if (m == "good") return "状态良好";
             if (m == "tired") return "开始疲惫";
@@ -1940,6 +2729,24 @@ namespace TokenPetApp
         internal void MenuToggleOpen() { SetOpen(!_isOpen); }
         internal void MenuRefresh() { FetchSummaryAsync(); }
         internal void MenuToggleReveal() { _state.RevealFull = !_state.RevealFull; SaveState(); if (_isOpen) BuildGalaxyCards(); }
+        internal void MenuSetSkin(string sk)
+        {
+            _state.Skin = (sk == "obsidian") ? "obsidian" : "orange";
+            SaveState();
+            SpawnBurst(_petCenterX, _petCenterY - _state.PetSize * 0.25, ColorFromHex(_state.Skin == "orange" ? "#FB923C" : "#A78BFA"), 8, "star");
+            Task.Run(() =>
+            {
+                try
+                {
+                    using (var wc = new WebClient { Encoding = Encoding.UTF8 })
+                    {
+                        wc.Headers[HttpRequestHeader.ContentType] = "application/json";
+                        wc.UploadString(_serverUrl + "/api/config?t=" + DateTime.UtcNow.Ticks, "PUT", "{\"pet\":{\"skin\":\"" + _state.Skin + "\"}}");
+                    }
+                }
+                catch { }
+            });
+        }
         internal void MenuDockEdge(string edge) { DockToEdge(edge); }
         internal void MenuPlayAction(string name) { if (_isOpen) SetOpen(false); StartIdleAction(name); }
         internal void MenuPreviewReset() { if (_isOpen) SetOpen(false); TriggerResetBubble("✦ Codex 5h 额度已重置", ColorFromHex("#65E6B5")); }
@@ -2042,8 +2849,8 @@ namespace TokenPetApp
                 {
                     var p = obj as Dictionary<string, object>;
                     if (p == null) continue;
-                    string key = GetStr(p, "provider", "");
-                    string label = GetStr(p, "label", key);
+                    string key = GetStr(p, "id", GetStr(p, "provider", ""));
+                    string label = GetStr(p, "shortLabel", GetStr(p, "label", key));
                     Color col = ColorFromHex(GetStr(p, "color", "#65E6B5"));
 
                     if (p.ContainsKey("activeRemainingPercent") && p["activeRemainingPercent"] != null)
@@ -2067,13 +2874,14 @@ namespace TokenPetApp
                             string aid = GetStr(acc, "id", "");
                             CheckWindowResetAlert(label, col, aid, "5h", "5h 额度", GetDict(acc, "window5h"));
                             CheckWindowResetAlert(label, col, aid, "7d", "7d 周额度", GetDict(acc, "windowWeekly"));
-                            CheckWindowResetAlert(label, col, aid, "cl5h", "Claude 5h", GetDict(acc, "claude5h"));
-                            CheckWindowResetAlert(label, col, aid, "cl7d", "Claude 7d", GetDict(acc, "claudeWeekly"));
                         }
                     }
                 }
             }
             _summary = parsed;
+            var petCfg = GetDict(parsed, "pet");
+            string srvSkin = GetStr(petCfg, "skin", "");
+            if (srvSkin == "orange" || srvSkin == "obsidian") _state.Skin = srvSkin;
             if (_isOpen) BuildGalaxyCards();
         }
 
@@ -2194,13 +3002,14 @@ namespace TokenPetApp
         private readonly double _anchorY;
         private string _statusBadge;
         private string _focusCur;
+        private readonly List<Tuple<string, string>> _planetOpts;
         private bool _actionsExpanded;
         private bool _moodsExpanded;
         private readonly StackPanel _body = new StackPanel();
         private readonly ScaleTransform _popScale = new ScaleTransform(0.93, 0.93);
         private bool _closing;
 
-        public AppleMenuWindow(PetWindow owner, Rect workArea, double sx, double sy, string statusBadge, string focusCur)
+        public AppleMenuWindow(PetWindow owner, Rect workArea, double sx, double sy, string statusBadge, string focusCur, List<Tuple<string, string>> planetOpts)
         {
             _owner = owner;
             _workArea = workArea;
@@ -2208,6 +3017,7 @@ namespace TokenPetApp
             _anchorY = sy;
             _statusBadge = statusBadge;
             _focusCur = focusCur;
+            _planetOpts = planetOpts ?? new List<Tuple<string, string>>();
 
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -2361,7 +3171,14 @@ namespace TokenPetApp
 
             // Segmented Controls
             AddDivider();
-            AddSectionLabel("边缘扒屏");
+            AddSectionLabel("毛色外观");
+            _body.Children.Add(MakeSegmented(new[]
+            {
+                Tuple.Create("🍊 活力橘", "orange"),
+                Tuple.Create("🖤 曜石黑", "obsidian")
+            }, st.Skin, v => { _owner.MenuSetSkin(v); RebuildContent(); }));
+
+            AddSectionLabel("边缘扒屏", 8);
             _body.Children.Add(MakeSegmented(new[]
             {
                 Tuple.Create("自由", "none"),
@@ -2388,14 +3205,27 @@ namespace TokenPetApp
                 Tuple.Create("65%", "65")
             }, ((int)Math.Round(st.Opacity * 100)).ToString(), v => { _owner.MenuSetOpacity(double.Parse(v) / 100.0); RebuildContent(); }));
 
-            AddSectionLabel("重点关注平台", 8);
+            AddSectionLabel("关注星体（太阳 / 账号行星）", 8);
             _body.Children.Add(MakeSegmented(new[]
             {
                 Tuple.Create("自动", "auto"),
-                Tuple.Create("Codex", "codex"),
-                Tuple.Create("Agy", "antigravity"),
-                Tuple.Create("最低", "lowest")
+                Tuple.Create("☀ 全部", "all")
             }, _focusCur, v => { _focusCur = v; _owner.MenuSetFocus(v); RebuildContent(); }));
+            if (_planetOpts.Count > 0)
+            {
+                var pg = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(0, 4, 0, 0) };
+                foreach (var po in _planetOpts)
+                {
+                    string key = po.Item2;
+                    pg.Children.Add(MakeMiniPill(po.Item1, string.Equals(_focusCur, key, StringComparison.OrdinalIgnoreCase), () =>
+                    {
+                        _focusCur = key;
+                        _owner.MenuSetFocus(key);
+                        RebuildContent();
+                    }, HorizontalAlignment.Center));
+                }
+                _body.Children.Add(pg);
+            }
 
             // Inline Apple Disclosure Accordions (mutually exclusive & balanced 2-col 12 pills!)
             AddDivider();
@@ -2405,7 +3235,8 @@ namespace TokenPetApp
                 var ag = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(0, 4, 0, 4) };
                 var acts = new[]
                 {
-                    Tuple.Create("挥手招呼", "wave_hello"),
+                    Tuple.Create("📖 捧书", "read_book"),
+                    Tuple.Create("欢呼招呼", "wave_hello"),
                     Tuple.Create("左右张望", "curious_look"),
                     Tuple.Create("抖抖毛发", "fluff_shake"),
                     Tuple.Create("原地小跳", "happy_hop"),
@@ -2433,6 +3264,7 @@ namespace TokenPetApp
                 var moods = new[]
                 {
                     Tuple.Create("实时数据", "live"),
+                    Tuple.Create("📖 专注阅读", "reading"),
                     Tuple.Create("100% 充沛", "energetic"),
                     Tuple.Create("65% 良好", "good"),
                     Tuple.Create("40% 疲惫", "tired"),

@@ -30,12 +30,12 @@
           <button id="petInfoClose" class="pop-close" type="button">✕</button>
         </div>
         <ul>
-          <li><strong>单击墨团</strong>：触发 800ms「脑洞大开」四阶段动画，展开微型 AI 星系与各平台磨砂卡片；再次点击或点空白处收起。</li>
-          <li><strong>抚摸头顶</strong>：鼠标在头顶左右轻抚，墨团会眯眼开心并冒出小爱心。</li>
-          <li><strong>情绪联动</strong>：默认按当前活跃平台的最低有效窗口决定 6 档表情，不跨平台平均；未同步时呈「疑惑」状态而非 0%。</li>
-          <li><strong>屏幕扒边偷看</strong>：把墨团拖到左、右或上边缘松手，它会用小手扒住屏幕边缘露出半个脑袋偷看；悬停探头、单击展开，拖离边缘即恢复自由漂浮。</li>
-          <li><strong>重置到期头顶提醒</strong>：当任意账号的 5h 或 7d 配额到达重置点时，墨团头顶会浮出柔和发光的微型提示气泡（同一次重置仅提醒一次），点击气泡可直接展开查看。</li>
-          <li><strong>独立双重置时间</strong>：每张卡片分别列出 5h 滚动窗口与 7d 周额度的独立重置倒计时，一目了然。</li>
+          <li><strong>单击墨团</strong>：触发「脑洞大开」动画，展开太阳系多账号星盘；再次点击墨团或空白处收起。</li>
+          <li><strong>中心太阳 = 全部总览</strong>：点击中心金色太阳，墨团按全部已连接账号的短板额度展示整体状态，并展开全部账号卡片。</li>
+          <li><strong>外围公转行星 = 单个账号</strong>：每个账号对应一颗绕太阳公转的独立行星（悬停星盘自动减速停稳）。点击单颗行星即锁定该账号状态，并聚焦展示其详情卡片。</li>
+          <li><strong>额度口径</strong>：Antigravity 仅统计 Gemini 额度（不计入 Claude 池）；有 5h 额度优先统计 5h，无 5h 直接统计 7d（7d 归零时兜底判 0%）。</li>
+          <li><strong>自动追踪</strong>：根据本地真实活跃信号识别最近 5 分钟正在使用的账号；多账号同时活跃时按短板原则预警。</li>
+          <li><strong>边缘扒屏与重置提醒</strong>：拖到左/右/上边缘松手可扒边偷看；配额窗口到达重置点时头顶浮出提示气泡。</li>
         </ul>
       </div>
     </header>
@@ -46,6 +46,7 @@
         <span class="strip-label">状态预览</span>
         <div class="pill-group" id="moodPills">
           <button class="pill active" data-mood="live" type="button">实时数据</button>
+          <button class="pill" data-mood="reading" type="button">📖 专注阅读</button>
           <button class="pill" data-mood="energetic" type="button">100% 充沛</button>
           <button class="pill" data-mood="good" type="button">65% 良好</button>
           <button class="pill" data-mood="tired" type="button">40% 疲惫</button>
@@ -55,12 +56,16 @@
           <button class="pill" data-mood="confused" type="button">疑惑</button>
         </div>
         <span class="strip-divider"></span>
-        <span class="strip-label">关注平台</span>
-        <select id="focusSelect" class="mini-select" aria-label="重点关注平台">
-          <option value="auto">自动识别</option>
-          <option value="codex">Codex</option>
-          <option value="antigravity">Antigravity</option>
-          <option value="lowest">最低额度优先</option>
+        <span class="strip-label">毛色</span>
+        <div class="pill-group" id="skinPills">
+          <button class="pill active" data-skin="orange" type="button">🍊 活力橘</button>
+          <button class="pill" data-skin="obsidian" type="button">🖤 曜石黑</button>
+        </div>
+        <span class="strip-divider"></span>
+        <span class="strip-label">关注星体</span>
+        <select id="focusSelect" class="mini-select" aria-label="重点关注星体">
+          <option value="auto">自动追踪</option>
+          <option value="all">☀ 全部总览</option>
         </select>
         <span class="strip-divider"></span>
         <label class="size-ctrl">
@@ -98,7 +103,10 @@
       <!-- Apple-style Frosted Glass Right-Click Menu -->
       <div id="appleCtxMenu" class="apple-popover hidden" role="menu" aria-label="墨团快捷设置"></div>
 
-      <div id="stageHint" class="stage-hint">单击打开脑袋 · 右键打开 Apple 风快捷面板 · 拖到左/右/上边缘扒边偷看</div>
+      <!-- Quick Solar System Orbit Dock (visible when galaxy is open) -->
+      <div id="orbitDock" class="orbit-dock hidden" role="toolbar" aria-label="太阳系快捷切换"></div>
+
+      <div id="stageHint" class="stage-hint">单击展开太阳系星盘 · 点行星锁定单账号 · 点中心太阳看全部</div>
     </main>
   </div>
 
