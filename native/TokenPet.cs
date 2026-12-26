@@ -882,7 +882,7 @@ namespace TokenPetApp
                 SpawnBurst(_petCenterX, _petCenterY - _state.PetSize * 0.32, ColorFromHex("#A78BFA"), 10, "star");
                 SpawnBurst(_petCenterX, _petCenterY - _state.PetSize * 0.30, Colors.White, 5, "heart");
                 BuildGalaxyCards();
-                if (_summary == null) FetchSummaryAsync();
+                FetchSummaryAsync();
             }
             else
             {
@@ -2970,8 +2970,10 @@ namespace TokenPetApp
             _trayIcon.ContextMenuStrip = menu;
         }
 
+        private int _refreshId, _appliedRefreshId;
         private void FetchSummaryAsync()
         {
+            int requestId = Interlocked.Increment(ref _refreshId);
             Task.Run(() =>
             {
                 try
@@ -2988,7 +2990,12 @@ namespace TokenPetApp
                     {
                         string raw = wc.DownloadString(_serverUrl + "/api/summary?t=" + DateTime.UtcNow.Ticks);
                         var parsed = _json.Deserialize<Dictionary<string, object>>(raw);
-                        Dispatcher.Invoke(() => OnSummaryReceived(parsed));
+                        Dispatcher.Invoke(() =>
+                        {
+                            if (requestId <= _appliedRefreshId) return;
+                            _appliedRefreshId = requestId;
+                            OnSummaryReceived(parsed);
+                        });
                     }
                 }
                 catch { }
