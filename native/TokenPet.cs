@@ -139,7 +139,7 @@ namespace TokenPetApp
         }
     }
 
-    public class PetWindow : Window
+    public partial class PetWindow : Window
     {
         private readonly string _serverUrl;
         private readonly string _statePath;
@@ -2184,12 +2184,19 @@ namespace TokenPetApp
                     tg.Children.Add(new TranslateTransform((px - 256 + ox) * k, (py - 256 + oy) * k));
                     dc.PushTransform(tg);
                     bool trimHand = px==352 && py==352 && _state.Skin=="obsidian";
-                    if(trimHand) dc.PushClip(new EllipseGeometry(new Point(380*k,376*k),35*k,51*k));
+                    if(trimHand) dc.PushClip(new EllipseGeometry(new Point(388*k,365*k),33*k,64*k));
                     dc.DrawImage(img, new Rect(0, 0, 512 * k, 512 * k));
                     if(trimHand) dc.Pop();
                     dc.Pop();
                 };
 
+                BitmapSource softFrame=null;
+                if (_state.Skin=="obsidian" && !_state.LowDisturb && !_isOpen && !isDocked &&
+                    (targetPose=="good" || (_morphPrevPose=="good" && _morphT<1))) {
+                    if (_soft==null) _soft=new SoftMotion(GetSkinSprite("good"));
+                    softFrame=_soft.Draw(t,dt,(Left+drawCx+actShakeX)/S,(Top+drawCy+bobY)/S,
+                        tiltDeg,actScarfDeg+tuck*10,purrAmt);
+                } else _soft=null;
                 Action<string, double> drawPoseLayer = (poseKey, layerAlpha) =>
                 {
                     if (layerAlpha <= 0.01) return;
@@ -2412,7 +2419,7 @@ namespace TokenPetApp
                     else
                     {
                         drawLiveFeet(poseKey);
-                        drawSprite(GetSkinSprite(poseKey), 0, 0, 0, 256, 468, 1, 1);
+                        drawSprite(poseKey=="good" && softFrame!=null ? softFrame : GetSkinSprite(poseKey), 0, 0, 0, 256, 468, 1, 1);
                         if (poseKey == "good" || poseKey == "reading") drawLiveEyesAndMouth(poseKey);
                         if (poseKey == "good") {
                             if (book>.005 && _state.Skin=="obsidian") {
@@ -2887,6 +2894,15 @@ namespace TokenPetApp
         internal void MenuPlayAction(string name) {
             if (_isOpen) SetOpen(false);
             _sequence.Clear();
+            if (name=="soft") {
+                _demo=-20;
+                _sequence.Enqueue("happy_hop");
+                _sequence.Enqueue("fluff_shake");
+                _sequence.Enqueue("adjust_scarf");
+                StartIdleAction("curious_look");
+                _nextIdleActSec=_clock.Elapsed.TotalSeconds+14;
+                return;
+            }
             if (name=="flow") {
                 _demo=-20;
                 _sequence.Enqueue("wave_hello");
@@ -2940,6 +2956,7 @@ namespace TokenPetApp
             _trayIcon.DoubleClick += (s, e) => Dispatcher.Invoke(() => { SetClickThrough(false); Show(); Activate(); });
 
             var menu = new Forms.ContextMenuStrip();
+            menu.Items.Add("毛发与围巾", null, (s, e) => Dispatcher.Invoke(() => MenuPlayAction("soft")));
             menu.Items.Add("连续动作", null, (s, e) => Dispatcher.Invoke(() => MenuPlayAction("flow")));
             menu.Items.Add("灵动演示", null, (s, e) => Dispatcher.Invoke(() => MenuPlayAction("live_preview")));
             menu.Items.Add("唤出墨团 / 解除鼠标穿透", null, (s, e) => Dispatcher.Invoke(() => { SetClickThrough(false); Show(); Activate(); }));
@@ -3392,6 +3409,7 @@ namespace TokenPetApp
                 var ag = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(0, 4, 0, 4) };
                 var acts = new[]
                 {
+                    Tuple.Create("毛发与围巾", "soft"),
                     Tuple.Create("连续动作", "flow"),
                     Tuple.Create("灵动演示", "live_preview"),
                     Tuple.Create("📖 捧书", "read_book"),
