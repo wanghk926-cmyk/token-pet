@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -645,15 +645,25 @@ namespace TokenPetApp
             if (_rechargeActive) return "energetic";
             if (_idleActName != "none")
             {
-                if (_idleActName == "read_book") return "reading";
-                if (_idleActName == "shy_peek") return "low";
+                if (_idleActName == "read_book" && _state.Skin != "obsidian") return "reading";
+                if (_idleActName == "shy_peek") return "good";
                 if (_idleActName == "sleep_bubble") return "depleted";
                 return "good";
             }
+            if ((_clock.Elapsed.TotalSeconds-_demo<7 && !_isOpen) || (mood == "energetic" && _overrideMood == "live")) return "good";
             if (mood == "reading" || mood == "energetic" || mood == "tired" || mood == "low" || mood == "weak" || mood == "depleted") return mood;
             return "good";
         }
 
+        private readonly Queue<string> _sequence = new Queue<string>();
+        private string _lastAction = "";
+        private double _pauseUntil;
+        private readonly Follow _book = new Follow(), _roll = new Follow(), _lift = new Follow(), _side = new Follow();
+        private readonly Follow _width = new Follow { X=1 }, _height = new Follow { X=1 }, _lid = new Follow();
+        private readonly Follow _leftArm = new Follow(), _rightArm = new Follow(), _leftY = new Follow(), _rightY = new Follow();
+        private readonly Follow _leftFoot = new Follow(), _rightFoot = new Follow(), _footY1 = new Follow(), _footY2 = new Follow();
+        // 只取书本，捧书和挥手使用同一对手臂。
+        private readonly Geometry _bookClip = Geometry.Parse("M191,345 L197,342 201,334 Q234,327 254,352 Q268,332 305,333 L312,342 317,343 308,415 255,434 201,416 Z");
         private void StartIdleAction(string forcedName)
         {
             string mood = CurrentMood();
@@ -674,7 +684,15 @@ namespace TokenPetApp
             else
                 pool = new[] { "read_book", "wave_hello", "curious_look", "fluff_shake", "happy_hop", "stretch_yawn", "adjust_scarf", "chase_firefly", "doze_nod", "shy_peek" };
 
-            string name = pool[_rng.Next(pool.Length)];
+            int pick = _rng.Next(pool.Length);
+            if (pool.Length>1 && pool[pick]==_lastAction) pick=(pick+1)%pool.Length;
+            string name = pool[pick];
+            _lastAction=name;
+            if (forcedName==null && _rng.NextDouble()<.58) {
+                if (name=="read_book") _sequence.Enqueue("stretch_yawn");
+                if (name=="curious_look") _sequence.Enqueue("chase_firefly");
+                if (name=="stretch_yawn") _sequence.Enqueue("doze_nod");
+            }
             _idleActName = name;
             _idleActT = 0;
             _idleActFiredMid = false;
@@ -682,11 +700,9 @@ namespace TokenPetApp
             {
                 case "read_book":
                     _idleActDur = 5.2;
-                    SpawnBurst(_petCenterX, _petCenterY - _state.PetSize * 0.28, ColorFromHex("#FDE047"), 5, "star");
                     break;
                 case "wave_hello":
                     _idleActDur = 2.35;
-                    SpawnBurst(_petCenterX, _petCenterY - _state.PetSize * 0.35, ColorFromHex("#F472B6"), 4, "heart");
                     break;
                 case "curious_look": _idleActDur = 2.9; break;
                 case "fluff_shake":
@@ -734,6 +750,7 @@ namespace TokenPetApp
             if (hitPet)
             {
                 e.Handled = true;
+                _sequence.Clear();
                 _dragging = true;
                 _dragMoved = false;
                 _idleActName = "none";
@@ -786,9 +803,10 @@ namespace TokenPetApp
                         int dir = dx > 0 ? 1 : -1;
                         if (dir != _lastCrownDir && _lastCrownDir != 0)
                         {
-                            _pettingEnergy = Math.Min(1.5, _pettingEnergy + 0.55);
+                            _pettingEnergy = Math.Min(1.5, _pettingEnergy + 0.65);
                             SpawnParticle(p.X, _petCenterY - S * 0.48, 0, -28, 6.5, "heart", ColorFromHex("#F472B6"), 1.0);
                         }
+                        if (_lastCrownDir == 0) _pettingEnergy = Math.Max(_pettingEnergy, 0.44);
                         _lastCrownDir = dir;
                         _lastCrownX = p.X;
                     }
@@ -835,6 +853,7 @@ namespace TokenPetApp
                 else
                 {
                     _state.DockEdge = "none";
+                    if (!_state.LowDisturb && !_isOpen) _drop = _clock.Elapsed.TotalSeconds;
                 }
                 SaveState();
                 return;
@@ -847,6 +866,7 @@ namespace TokenPetApp
         private void SetOpen(bool open)
         {
             if (_isOpen == open) return;
+            _sequence.Clear();
             _isOpen = open;
             _openTarget = open ? 1.0 : 0.0;
             _idleActName = "none";
@@ -874,6 +894,7 @@ namespace TokenPetApp
 
         private void TriggerRecharge(Color color)
         {
+            _sequence.Clear();
             _rechargeActive = true;
             _rechargeT = 0;
             _rechargeColor = color;
@@ -1163,13 +1184,43 @@ namespace TokenPetApp
             return wrap;
         }
 
+        // 视线先落定，身体和手臂依次跟随。每次按真实帧间隔积分。
+        private sealed class Follow
+        {
+            public double X, V;
+            public double Step(double goal, double speed, double dt)
+            {
+                for (int i = 0; i < 4; i++) {
+                    V += ((goal-X)*speed*speed - 1.64*speed*V)*dt/4;
+                    X += V*dt/4;
+                }
+                return X;
+            }
+        }
+        private readonly Follow _turn = new Follow(), _touch = new Follow(), _arms = new Follow();
+        private double _startle = -10, _drop = -10, _approach = -10, _lastDistance = -1, _demo = -20;
         private void OnAnimTick(object sender, EventArgs e)
         {
             double now = _clock.Elapsed.TotalSeconds;
             double dt = Math.Min(0.05, now - _lastSec);
             _lastSec = now;
 
-            bool activeAnim = _dragging || _rechargeActive || _idleActName != "none" || _resetBubbleActive || _morphT < 1.0
+            NativeWin32.POINT pointer;
+            NativeWin32.GetCursorPos(out pointer);
+            double scale = GetDpiScale();
+            double dxP = pointer.X / scale - Left - _petCenterX, dyP = pointer.Y / scale - Top - _petCenterY;
+            double distance = Math.Sqrt(dxP*dxP + dyP*dyP) / _state.PetSize;
+            bool awake = !_state.LowDisturb && !_dragging && !_isOpen && _state.DockEdge == "none" && !_rechargeActive;
+            if (awake && distance < 1.7 && _lastDistance >= 1.7) _approach = now;
+            if (awake && now-_demo>7 && now-_startle>3 && now-_drop>1 && _pettingEnergy<0.03 &&
+                distance < 0.55 && _lastDistance >= 0.55 && _lastDistance-distance > Math.Max(.09,dt*7.5) &&
+                _idleActName=="none" && (CurrentMood()=="good" || CurrentMood()=="energetic")) {
+                _startle = now;
+                _nextIdleActSec = now+5;
+            }
+            _lastDistance = distance;
+            if (!awake) { _startle=-10; _demo=-20; _approach=-10; }
+            bool activeAnim = (awake && (distance < 1.7 || now-_startle<1.8 || now-_drop<.6 || now-_demo<7 || _touch.X>.01)) || _dragging || _rechargeActive || _idleActName != "none" || _resetBubbleActive || _morphT < 1.0
                 || Math.Abs(_openTarget - _openProgress) > 0.002 || _isOpen || _pettingEnergy > 0.05 || _hoveringPet;
             double wantMs = activeAnim ? 16 : (_state.LowDisturb ? 65 : 40);
             if (Math.Abs(wantMs - _nextFrameIntervalMs) > 5)
@@ -1181,7 +1232,7 @@ namespace TokenPetApp
             // Edge hover peek & hand-wave smoothing
             double wantPeek = (_state.DockEdge != "none" && (_hoveringPet || _isOpen || _resetBubbleActive)) ? 1.0 : 0.0;
             _edgePeek += (wantPeek - _edgePeek) * Math.Min(1.0, dt * 10.0);
-            double wantWave = (_hoveringPet && !_isOpen && !_dragging && _idleActName == "none") ? 1.0 : 0.0;
+            double wantWave = (_hoveringPet && !_isOpen && !_dragging && _idleActName == "none" && now-_approach>.22 && now-_approach<1.05 && now-_startle>1.6 && _pettingEnergy<.03) ? 1.0 : 0.0;
             _hoverWave += (wantWave - _hoverWave) * Math.Min(1.0, dt * 8.0);
 
             // Open/close timeline
@@ -1199,11 +1250,16 @@ namespace TokenPetApp
 
             bool isDocked = _state.DockEdge != "none";
 
-            // Autonomous idle action scheduler (lively 7.5-13.5s companion cadence!)
-            if (!_state.LowDisturb && !isDocked && now >= _nextIdleActSec && _idleActName == "none" && !_isOpen && !_dragging)
+            if (!awake) _sequence.Clear();
+            if (awake && _pettingEnergy>.12 && _idleActName!="none") {
+                _idleActName="none"; _sequence.Clear(); _nextIdleActSec=now+5;
+            }
+            if (awake && _idleActName=="none" && now>=_pauseUntil && _touch.X<.05 && now-_demo>7 &&
+                now-_startle>1.9 && now-_drop>.5 && _pettingEnergy<.03 &&
+                (_sequence.Count>0 || now>=_nextIdleActSec))
             {
-                StartIdleAction(null);
-                _nextIdleActSec = now + 7.5 + _rng.NextDouble() * 6.0;
+                StartIdleAction(_sequence.Count>0 ? _sequence.Dequeue() : null);
+                _nextIdleActSec = now + _idleActDur + 6 + _rng.NextDouble() * 6.0;
             }
 
             // Reset bubble timer
@@ -1307,7 +1363,17 @@ namespace TokenPetApp
             {
                 _idleActT += dt;
                 double u = Clamp(_idleActT / _idleActDur, 0, 1);
-                if (_idleActName == "wave_hello")
+                if (_idleActName=="read_book" && _state.Skin=="obsidian")
+                {
+                    double reading=Smoothstep(0,.13,u)*(1-Smoothstep(.76,.86,u));
+                    double scan=(_idleActT*.77)%1;
+                    hasActLook=true;
+                    actLookX=k*reading*(15*Smoothstep(.02,.83,scan)-7);
+                    actLookY=k*(reading*15-(1-reading)*4);
+                    actTiltDeg=reading*(-3+1.6*Math.Sin(t*2.1));
+                    actScY=1-.033*reading;
+                }
+                else if (_idleActName == "wave_hello")
                 {
                     double env = Math.Sin(u * Math.PI);
                     double lift = Smoothstep(0, 0.22, u) * (1.0 - Smoothstep(0.78, 1.0, u));
@@ -1423,6 +1489,10 @@ namespace TokenPetApp
                 {
                     double env = Math.Sin(u * Math.PI);
                     actTiltDeg = Math.Sin(u * Math.PI * 2) * 6.5 * env;
+                    hasActLook=true; actLookX=-15*k*env; actLookY=7*k*env;
+                    actHandL=-66*env; actHandR=61*env;
+                    actHandLY=-65*env; actHandRY=-51*env;
+                    actLid=.52*env;
                     actScX = 1 - 0.05 * env; actScY = 1 - 0.04 * env;
                 }
                 else if (_idleActName == "sleep_bubble")
@@ -1430,7 +1500,7 @@ namespace TokenPetApp
                     if (u < 0.78) { sleepBubbleR = 4 + 12 * EaseOutCubic(u / 0.78); actScY = 1 + 0.04 * Math.Sin(u * Math.PI); }
                     else if (!_idleActFiredMid) { _idleActFiredMid = true; SpawnBurst(drawCx + S * 0.16, drawCy - S * 0.04, ColorFromHex("#C4B5FD"), 6, "star"); }
                 }
-                if (_idleActT >= _idleActDur) _idleActName = "none";
+                if (_idleActT >= _idleActDur) { _idleActName = "none"; _pauseUntil=t+.19; }
             }
 
             double rechargeFlash = 0, rechargeHop = 0;
@@ -1795,12 +1865,12 @@ namespace TokenPetApp
                 if (_morphCurPose != targetPose)
                 {
                     bool isBrainPair = (_morphCurPose == "good" && targetPose == "brain") || (_morphCurPose == "brain" && targetPose == "good");
-                    _morphPrevPose = _morphCurPose;
+                    _morphPrevPose = _morphT<.45 ? _morphPrevPose : _morphCurPose;
                     _morphCurPose = targetPose;
                     _morphT = 0.0;
-                    _morphKind = isBrainPair ? "gentle" : "spin";
-                    _morphDur = isBrainPair ? 0.34 : 0.56;
-                    if (!isBrainPair)
+                    _morphKind = _rechargeActive && targetPose=="energetic" ? "spin" : "gentle";
+                    _morphDur = _morphKind=="spin" ? .56 : (isBrainPair ? .34 : .40);
+                    if (_morphKind=="spin")
                     {
                         Color spCol = ColorFromHex(_state.Skin == "orange" ? "#FDE68A" : "#C4B5FD");
                         for (int si = 0; si < 6; si++)
@@ -1820,10 +1890,11 @@ namespace TokenPetApp
                 {
                     if (_morphKind == "gentle")
                     {
-                        double s = Math.Sin(_morphT * Math.PI);
-                        mSx = 1.0 + s * 0.06; mSy = 1.0 - s * 0.05; mJumpY = -s * 6.0;
-                        prevAlpha = 1.0 - Smoothstep(0.32, 0.58, _morphT);
-                        curAlpha = Smoothstep(0.38, 0.64, _morphT);
+                        double s = Math.Pow(Math.Sin(_morphT * Math.PI),2);
+                        mSx = 1+s*.024; mSy = 1-s*.046;
+                        actLid=Math.Max(actLid,Smoothstep(.08,.38,_morphT)*(1-Smoothstep(.57,.9,_morphT)));
+                        prevAlpha = 1-Smoothstep(.46,.72,_morphT);
+                        curAlpha = Smoothstep(.24,.54,_morphT);
                     }
                     else
                     {
@@ -1857,7 +1928,7 @@ namespace TokenPetApp
                     }
                 }
 
-                double actWeight = _morphT < 1.0 ? Smoothstep(0.44, 0.92, _morphT) : 1.0;
+                double actWeight = _morphKind=="spin" && _morphT < 1.0 ? Smoothstep(0.44, 0.92, _morphT) : 1.0;
                 actTiltDeg *= actWeight;
                 actHop *= actWeight;
                 actShakeX *= actWeight;
@@ -1908,7 +1979,29 @@ namespace TokenPetApp
                         wantLookY = _saccadeY + Math.Cos(t * 1.1) * 0.8;
                     }
                 }
-                double gazeLerp = Math.Min(1.0, dt * 13.0);
+                double bookGoal = _idleActName=="read_book" && _state.Skin=="obsidian" && targetPose=="good"
+                    ? Smoothstep(.15,.62,_idleActT)*(1-Smoothstep(_idleActDur-.75,_idleActDur-.18,_idleActT)) : 0;
+                double book=Clamp(_book.Step(bookGoal,16,dt),0,1);
+                bool interactive = targetPose=="good" && !_isOpen && !_dragging && _state.DockEdge=="none" && !_state.LowDisturb && _idleActName=="none";
+                double demoTime=t-_demo;
+                double reactionTime=demoTime<7 ? demoTime-4.1 : t-_startle;
+                double flightPhase=Clamp((reactionTime-.11)/.50,0,1);
+                double hop=interactive ? 4*flightPhase*(1-flightPhase) : 0;
+                double surprise=interactive ? Smoothstep(0,.09,reactionTime)*(1-Smoothstep(.51,.85,reactionTime)) : 0;
+                double settle=interactive ? Smoothstep(.58,.68,reactionTime)*(1-Smoothstep(.68,.90,reactionTime)) : 0;
+                double tuck=interactive ? Smoothstep(.95,1.22,reactionTime)*(1-Smoothstep(1.52,1.89,reactionTime)) : 0;
+                double stroke=demoTime<7 ? Smoothstep(1.8,2.12,demoTime)*(1-Smoothstep(3.1,3.55,demoTime)) : Clamp(_pettingEnergy*2.8,0,1);
+                double affection=_touch.Step(interactive ? stroke : 0,16,dt);
+                if (demoTime<7 && interactive) {
+                    wantLookX=-15*Smoothstep(0,.25,demoTime)+31*Smoothstep(.86,1.12,demoTime)-16*Smoothstep(1.8,2.1,demoTime);
+                    wantLookY=-7;
+                }
+                if (interactive) {
+                    wantLookY=Lerp(wantLookY,-11,surprise);
+                    wantLookY=Lerp(wantLookY,13,tuck);
+                    wantLookX*=1-tuck;
+                }
+                double gazeLerp = 1-Math.Exp(-dt * (interactive ? 25 : 13));
                 _eyeLookX += (wantLookX - _eyeLookX) * gazeLerp;
                 _eyeLookY += (wantLookY - _eyeLookY) * gazeLerp;
 
@@ -1917,8 +2010,16 @@ namespace TokenPetApp
                 double tiredSighAlpha = 0.0, tiredSighProg = 0.0, sleepBreathPhase = 0.0, weakSoulLift = 0.0;
                 double hw = _hoverWave;
                 bool isAirDragging = _dragging && _dragMoved;
-                double purrAmt = Clamp(_pettingEnergy * 1.4, 0, 1);
-                double gazeLeanDeg = Clamp(_eyeLookX * 0.19, -3.2, 3.2);
+                double purrAmt = interactive ? affection : Clamp(_pettingEnergy*1.4,0,1);
+                double turn=_turn.Step(interactive ? _eyeLookX*.38 + affection*(5+3*Math.Sin(t*6)) - surprise*5 + tuck*5 : 0,11,dt);
+                double lag=turn-_arms.Step(turn,8,dt);
+                double gazeLeanDeg = interactive ? turn : Clamp(_eyeLookX * 0.19, -3.2, 3.2);
+                if (interactive) {
+                    actHandL+=lag*2+60*surprise+affection*12;
+                    actHandR+=lag*2-57*surprise+tuck*(54+6*Math.Sin(reactionTime*18))-affection*15;
+                    actHandRY-=tuck*32;
+                    actLid=Math.Max(actLid,Math.Max(affection,.98*settle));
+                }
 
                 Func<double, double, double, double, double> limbBurstEnv = (tt, period, activeFrac, phase) =>
                 {
@@ -2035,10 +2136,22 @@ namespace TokenPetApp
                     moodSx = 1.0 + b * 0.022; moodSy = 1.0 - b * 0.022;
                 }
 
-                double sx = (moodSx + stage1 * 0.09) * mSx * actScX;
-                double sy = (moodSy - stage1 * 0.11) * mSy * actScY;
-                double bobY = moodBobY - actHop - rechargeHop + mJumpY * (S / 148.0);
-                double tiltDeg = (isDocked ? 0 : (mood == "confused" ? 5.8 + gazeLeanDeg * 0.6 : moodTiltDeg)) + actTiltDeg + mTiltDeg;
+                if (interactive) {
+                    double release=t-_drop;
+                    double compress=.12*Smoothstep(0,.07,reactionTime)*(1-Smoothstep(.07,.15,reactionTime))-.065*hop+.145*settle;
+                    compress+=.11*Math.Sin(22*release)*Math.Exp(-8*release);
+                    moodSx+=compress*.60;
+                    moodSy-=compress;
+                    moodBobY-=S*.23*hop;
+                    moodShiftX-=turn*S*.003;
+                }
+                // 各通道保留上一帧的位置和速度，切换目标时不归零。
+                double sx = (_width.Step(moodSx*actScX,37,dt) + stage1 * 0.09) * mSx;
+                double sy = (_height.Step(moodSy*actScY,37,dt) - stage1 * 0.11) * mSy;
+                double bobY = _lift.Step(moodBobY-actHop,40,dt) - rechargeHop + mJumpY * (S / 148.0);
+                double tiltDeg = _roll.Step((isDocked ? 0 : (mood == "confused" ? 5.8 + gazeLeanDeg * 0.6 : moodTiltDeg)) + actTiltDeg,22,dt) + mTiltDeg;
+                actShakeX=_side.Step(actShakeX+moodShiftX,35,dt); moodShiftX=0;
+                actLid=Clamp(_lid.Step(actLid,38,dt),0,1);
 
                 if (_state.DockEdge == "left") tiltDeg = Lerp(tiltDeg, 33.0, clingAmt);
                 else if (_state.DockEdge == "right") tiltDeg = Lerp(tiltDeg, -33.0, clingAmt);
@@ -2070,7 +2183,10 @@ namespace TokenPetApp
                     if (Math.Abs(rotDeg) > 0.01) tg.Children.Add(new RotateTransform(rotDeg));
                     tg.Children.Add(new TranslateTransform((px - 256 + ox) * k, (py - 256 + oy) * k));
                     dc.PushTransform(tg);
+                    bool trimHand = px==352 && py==352 && _state.Skin=="obsidian";
+                    if(trimHand) dc.PushClip(new EllipseGeometry(new Point(380*k,376*k),35*k,51*k));
                     dc.DrawImage(img, new Rect(0, 0, 512 * k, 512 * k));
+                    if(trimHand) dc.Pop();
                     dc.Pop();
                 };
 
@@ -2108,7 +2224,12 @@ namespace TokenPetApp
                         double prBase = (isRead ? 11.4 : (isObs ? 12.2 : 11.4)) * (1.0 + _hoverWave * 0.08 + (pk == "brain" ? 0.06 : 0.0));
                         string lidHex = isObs ? "#1A1B24" : "#E64B08";
                         string lashHex = isObs ? "#E5E7EB" : "#FFF4E6";
-                        bool happyJoy = (_pettingEnergy > 0.16) || (_idleActName == "happy_hop" && _idleActDur > 0.1 && _idleActT / _idleActDur > 0.18 && _idleActT / _idleActDur < 0.78);
+                        if (pk=="good" && isObs) {
+                            lpx=220; rpx=299; lcy=219; rcy=208;
+                            lrx=45; lry=50; rrx=44; rry=52;
+                            prBase=17.6+1.7*hw-4*surprise;
+                        }
+                        bool happyJoy = (interactive ? affection>.84 : _pettingEnergy > 0.16) || (_idleActName == "happy_hop" && _idleActDur > 0.1 && _idleActT / _idleActDur > 0.18 && _idleActT / _idleActDur < 0.78);
 
                         DrawLiveSingleEye(dc, (lcx - 256) * k, (lcy - 256) * k, lrx * k, lry * k, (lpx - 256 + _eyeLookX) * k, (lpy - 256 + _eyeLookY) * k, prBase * k, k, actLid, happyJoy, lidHex, lashHex);
                         DrawLiveSingleEye(dc, (rcx - 256) * k, (rcy - 256) * k, rrx * k, rry * k, (rpx - 256 + _eyeLookX) * k, (rpy - 256 + _eyeLookY) * k, prBase * k, k, actLid, happyJoy, lidHex, lashHex);
@@ -2194,6 +2315,8 @@ namespace TokenPetApp
                                 fLDeg = -15.0 * stepL - hw * 10.0; fLY = -6.5 * stepL - hw * 3.8;
                                 fRDeg = 15.0 * stepR + hw * Math.Sin(t * 9.5) * 8.0; fRY = -6.5 * stepR;
                             }
+                            fLDeg=_leftFoot.Step(fLDeg-hop*17,30,dt); fRDeg=_rightFoot.Step(fRDeg+hop*13,30,dt);
+                            fLY=_footY1.Step(fLY-hop*8,31,dt); fRY=_footY2.Step(fRY-hop*4,31,dt);
                             drawSprite(GetSkinSprite("footLeft"), 0, fLY, fLDeg, 212, 444, 1, 1);
                             drawSprite(GetSkinSprite("footRight"), 0, fRY, fRDeg, 300, 444, 1, 1);
                         }
@@ -2252,6 +2375,9 @@ namespace TokenPetApp
                             armL = (16.0 + Math.Sin(t * 5.0) * 6.0) * hw + armL * (1.0 - hw);
                         }
 
+                        armL=_leftArm.Step(Lerp(armL,-68,book),21,dt);
+                        armR=_rightArm.Step(Lerp(armR,68,book),21,dt);
+                        ly=_leftY.Step(ly-19*book,22,dt); ry=_rightY.Step(ry-19*book,22,dt);
                         double liftL = Clamp(armL / 100.0, 0, 1);
                         double liftR = Clamp(-armR / 100.0, 0, 1);
                         drawSprite(GetSkinSprite("handLeft"), -liftL * 8.0, ly * 0.45 - liftL * 10.0, armL, 160, 352, 1, 1);
@@ -2288,7 +2414,17 @@ namespace TokenPetApp
                         drawLiveFeet(poseKey);
                         drawSprite(GetSkinSprite(poseKey), 0, 0, 0, 256, 468, 1, 1);
                         if (poseKey == "good" || poseKey == "reading") drawLiveEyesAndMouth(poseKey);
-                        if (poseKey == "good") drawLiveArms("good");
+                        if (poseKey == "good") {
+                            if (book>.005 && _state.Skin=="obsidian") {
+                                dc.PushOpacity(Smoothstep(0,.46,book));
+                                dc.PushTransform(new TranslateTransform(-256*k,(-256+49*(1-book)+2*Math.Sin(2.2*t))*k));
+                                dc.PushTransform(new ScaleTransform(k,k));
+                                dc.PushClip(_bookClip);
+                                dc.DrawImage(GetSkinSprite("reading"),new Rect(0,0,512,512));
+                                dc.Pop();dc.Pop();dc.Pop();dc.Pop();
+                            }
+                            drawLiveArms("good");
+                        }
 
                         if (purrAmt > 0.12 || poseKey == "energetic" || (poseKey == "low" && (_idleActName == "shy_peek" || hw > 0.15)))
                         {
@@ -2748,7 +2884,26 @@ namespace TokenPetApp
             });
         }
         internal void MenuDockEdge(string edge) { DockToEdge(edge); }
-        internal void MenuPlayAction(string name) { if (_isOpen) SetOpen(false); StartIdleAction(name); }
+        internal void MenuPlayAction(string name) {
+            if (_isOpen) SetOpen(false);
+            _sequence.Clear();
+            if (name=="flow") {
+                _demo=-20;
+                _sequence.Enqueue("wave_hello");
+                _sequence.Enqueue("shy_peek");
+                StartIdleAction("read_book");
+                _nextIdleActSec=_clock.Elapsed.TotalSeconds+15;
+                return;
+            }
+            if (name=="live_preview") {
+                _idleActName="none";
+                _demo=_clock.Elapsed.TotalSeconds;
+                _nextIdleActSec=_demo+9;
+                return;
+            }
+            _demo=-20;
+            StartIdleAction(name);
+        }
         internal void MenuPreviewReset() { if (_isOpen) SetOpen(false); TriggerResetBubble("✦ Codex 5h 额度已重置", ColorFromHex("#65E6B5")); }
         internal void MenuRecharge() { TriggerRecharge(ColorFromHex("#65E6B5")); }
         internal void MenuSetSize(double sz) { _state.PetSize = sz; SaveState(); ApplyWindowBoundsForState(_isOpen); if (_isOpen) BuildGalaxyCards(); }
@@ -2785,6 +2940,8 @@ namespace TokenPetApp
             _trayIcon.DoubleClick += (s, e) => Dispatcher.Invoke(() => { SetClickThrough(false); Show(); Activate(); });
 
             var menu = new Forms.ContextMenuStrip();
+            menu.Items.Add("连续动作", null, (s, e) => Dispatcher.Invoke(() => MenuPlayAction("flow")));
+            menu.Items.Add("灵动演示", null, (s, e) => Dispatcher.Invoke(() => MenuPlayAction("live_preview")));
             menu.Items.Add("唤出墨团 / 解除鼠标穿透", null, (s, e) => Dispatcher.Invoke(() => { SetClickThrough(false); Show(); Activate(); }));
             menu.Items.Add("展开 / 收起脑内星系", null, (s, e) => Dispatcher.Invoke(() => SetOpen(!_isOpen)));
             menu.Items.Add("解除边缘扒屏", null, (s, e) => Dispatcher.Invoke(() => DockToEdge("none")));
@@ -3229,12 +3386,14 @@ namespace TokenPetApp
 
             // Inline Apple Disclosure Accordions (mutually exclusive & balanced 2-col 12 pills!)
             AddDivider();
-            _body.Children.Add(MakeDisclosureHeader("趣味动作与提醒（10）", _actionsExpanded, () => { _actionsExpanded = !_actionsExpanded; if (_actionsExpanded) _moodsExpanded = false; RebuildContent(); }));
+            _body.Children.Add(MakeDisclosureHeader("趣味动作与提醒", _actionsExpanded, () => { _actionsExpanded = !_actionsExpanded; if (_actionsExpanded) _moodsExpanded = false; RebuildContent(); }));
             if (_actionsExpanded)
             {
                 var ag = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(0, 4, 0, 4) };
                 var acts = new[]
                 {
+                    Tuple.Create("连续动作", "flow"),
+                    Tuple.Create("灵动演示", "live_preview"),
                     Tuple.Create("📖 捧书", "read_book"),
                     Tuple.Create("欢呼招呼", "wave_hello"),
                     Tuple.Create("左右张望", "curious_look"),
