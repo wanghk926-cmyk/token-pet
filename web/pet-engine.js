@@ -878,8 +878,19 @@ function renderGalaxyCards(instant = false) {
         if (r.ok) {
           await fetchSummary(true);
           showToast('已同步当前 CLI 实时配额');
+        } else {
+          let errMsg = '同步失败';
+          try {
+            const payload = await r.json();
+            if (payload?.error) errMsg = payload.error;
+          } catch {}
+          btn.textContent = '同步 CLI';
+          showToast(errMsg);
         }
-      } catch { showToast('同步失败'); }
+      } catch {
+        btn.textContent = '同步 CLI';
+        showToast('同步失败');
+      }
     });
   });
 }

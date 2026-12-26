@@ -9,6 +9,9 @@ import {
   saveConfig,
   maskEmailInText,
   fetchLiveAgyUsage,
+  extractSnapshotFromAgyParsed,
+  checkSyncCliConflict,
+  flushCachedAgyToBoundAccount,
   PROJECT_ROOT
 } from './lib/collector.mjs';
 
@@ -183,29 +186,37 @@ const server = http.createServer(async (req, res) => {
     const syncCliMatch = pathname.match(/^\/api\/accounts\/([^/]+)\/sync-cli$/);
     if (syncCliMatch && req.method === 'POST') {
       const id = decodeURIComponent(syncCliMatch[1]);
+      const force = urlObj.searchParams.get('force') === '1' || urlObj.searchParams.get('force') === 'true';
+      const initialCfg = loadConfig();
+      const initialTarget = initialCfg.accounts.find((a) => a.id === id && a.provider === 'antigravity');
+      if (!initialTarget) return sendJson(res, 404, { error: 'Antigravity account not found' });
+
+      // Flush last live cached quota into the previously bound account before switching away
+      if (initialTarget.useAgyCli === false && flushCachedAgyToBoundAccount(initialCfg, Date.now())) {
+        saveConfig(initialCfg);
+      }
+
+      const { parsed, nowMs } = await fetchLiveAgyUsage(initialCfg, true);
+
+      // Reload atomically after async CLI call so concurrent config edits are never clobbered
       const cfg = loadConfig();
       const target = cfg.accounts.find((a) => a.id === id && a.provider === 'antigravity');
       if (!target) return sendJson(res, 404, { error: 'Antigravity account not found' });
 
-      const { parsed, nowMs } = await fetchLiveAgyUsage(cfg, true);
-      const claudeGrp = Array.isArray(parsed.groups)
-        ? parsed.groups.find((g) => /claude|gpt|3p/i.test(g.name))
-        : null;
+      if (!force) {
+        const conflictCheck = checkSyncCliConflict(cfg, id, parsed, nowMs);
+        if (conflictCheck.conflict && conflictCheck.matchedAccount) {
+          return sendJson(res, 409, {
+            error: `检测到当前 agy CLI 仍对应 ${conflictCheck.matchedAccount.name}（7d 重置时间一致），未覆盖 ${target.name}。请先在 agy 切换登录账号后再同步。`,
+            matchedAccountId: conflictCheck.matchedAccount.id,
+            matchedAccountName: conflictCheck.matchedAccount.name
+          });
+        }
+      }
 
-      target.snapshot = {
-        ...(target.snapshot || {}),
-        remaining5h: parsed.window5h?.remainingPercent ?? target.snapshot?.remaining5h ?? null,
-        resetsAt5h: parsed.window5h?.resetsAt ?? target.snapshot?.resetsAt5h ?? null,
-        remainingWeekly: parsed.windowWeekly?.remainingPercent ?? target.snapshot?.remainingWeekly ?? null,
-        resetsAtWeekly: parsed.windowWeekly?.resetsAt ?? target.snapshot?.resetsAtWeekly ?? null,
-        claudeRemaining5h: claudeGrp?.window5h?.remainingPercent ?? target.snapshot?.claudeRemaining5h ?? null,
-        claudeResetsAt5h: claudeGrp?.window5h?.resetsAt ?? target.snapshot?.claudeResetsAt5h ?? null,
-        claudeRemainingWeekly: claudeGrp?.windowWeekly?.remainingPercent ?? target.snapshot?.claudeRemainingWeekly ?? null,
-        claudeResetsAtWeekly: claudeGrp?.windowWeekly?.resetsAt ?? target.snapshot?.claudeResetsAtWeekly ?? null,
-        aiCredits: parsed.aiCredits !== null && parsed.aiCredits !== undefined ? String(parsed.aiCredits) : (target.snapshot?.aiCredits ?? null),
-        updatedAt: new Date(nowMs).toISOString()
-      };
-      // Bind CLI live polling to this account; other Antigravity accounts keep their snapshots
+      target.snapshot = extractSnapshotFromAgyParsed(parsed, target.snapshot, nowMs);
+      if (parsed.planLabel) target.planLabel = parsed.planLabel;
+      // Bind CLI live polling to this account; other Antigravity accounts keep their preserved snapshots
       for (const acc of cfg.accounts) {
         if (acc.provider === 'antigravity') {
           acc.useAgyCli = acc.id === id;

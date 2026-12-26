@@ -432,11 +432,18 @@ function render() {
       btn.textContent = '同步中...';
       try {
         const res = await fetch(`/api/accounts/${encodeURIComponent(id)}/sync-cli?t=${Date.now()}`, { method: 'POST' });
-        if (!res.ok) throw new Error('sync failed');
+        if (!res.ok) {
+          let errMsg = '同步失败，请确认 agy CLI 已登录';
+          try {
+            const payload = await res.json();
+            if (payload?.error) errMsg = payload.error;
+          } catch {}
+          throw new Error(errMsg);
+        }
         await fetchAll(true);
         showToast('已同步当前 CLI 实时配额到此账号');
-      } catch {
-        showToast('同步失败，请确认 agy CLI 已登录');
+      } catch (err) {
+        showToast(err?.message || '同步失败，请确认 agy CLI 已登录');
         btn.disabled = false;
         btn.textContent = '同步 CLI';
       }

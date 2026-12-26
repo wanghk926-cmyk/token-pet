@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -32,6 +32,7 @@ namespace TokenPetApp
         public double PetSize { get; set; }
         public double Opacity { get; set; }
         public bool Topmost { get; set; }
+        public bool FollowApp { get; set; }
         public bool LowDisturb { get; set; }
         public bool RevealFull { get; set; }
         public string DockEdge { get; set; } // "none" | "left" | "right" | "top"
@@ -42,7 +43,7 @@ namespace TokenPetApp
             PetSize = 128;
             Opacity = 1.0;
             Topmost = true;
-            LowDisturb = false;
+            FollowApp = true; LowDisturb = false;
             RevealFull = false;
             DockEdge = "none";
             Skin = "orange";
@@ -364,6 +365,9 @@ namespace TokenPetApp
             _pollTimer.Interval = TimeSpan.FromSeconds(30);
             _pollTimer.Tick += (s, e) => FetchSummaryAsync();
             _pollTimer.Start();
+            var follow = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            follow.Tick += (s, e) => FollowForeground();
+            follow.Start();
 
             Loaded += (s, e) => FetchSummaryAsync();
             Deactivated += (s, e) =>
@@ -3066,22 +3070,148 @@ namespace TokenPetApp
             if (_isOpen) BuildGalaxyCards();
         }
 
-        private void SetFocusProviderAsync(string focus)
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
+
+        private static string ForegroundProvider()
         {
-            _overrideMood = "live";
-            Task.Run(() =>
+            int pid;
+            if (GetWindowThreadProcessId(GetForegroundWindow(), out pid) == 0) return null;
+            try
             {
-                try
+                using (var proc = Process.GetProcessById(pid))
                 {
-                    using (var wc = new WebClient { Encoding = Encoding.UTF8 })
+                    switch (proc.ProcessName.ToLowerInvariant())
                     {
-                        wc.Headers[HttpRequestHeader.ContentType] = "application/json";
-                        wc.UploadString(_serverUrl + "/api/config?t=" + DateTime.UtcNow.Ticks, "PUT", "{\"pet\":{\"focusProvider\":\"" + focus + "\"}}");
+                        case "antigravity": return "antigravity";
+                        case "codex": return "codex";
+                        case "chatgpt":
+                            if (proc.MainModule.FileName.IndexOf(@"\OpenAI.Codex_", StringComparison.OrdinalIgnoreCase) >= 0)
+                                return "codex";
+                            break;
                     }
-                    FetchSummaryAsync();
                 }
-                catch { }
-            });
+            }
+            catch (Exception) { return null; }
+            return null;
+        }
+
+        internal void ToggleFollow()
+        {
+            _state.FollowApp = !_state.FollowApp;
+            SaveState();
+        }
+
+        private string _pendingFocus;
+        private bool _writingFocus;
+        private DateTime _retryAfter;
+
+        private DateTime _loginStamp;
+        private string _lastLogin;
+
+        private string ReadAgyLogin()
+        {
+            string path = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "Antigravity", "app_storage.json");
+            try
+            {
+                DateTime stamp = File.GetLastWriteTimeUtc(path);
+                if (stamp == _loginStamp) return _lastLogin;
+                using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var reader = new StreamReader(file))
+                {
+                    var storage = new JavaScriptSerializer { MaxJsonLength = 16777216 }
+                        .Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
+                    _lastLogin = GetStr(storage, "agy.onboarding.lastLoginUsername", "").Trim();
+                    _loginStamp = stamp;
+                    return _lastLogin;
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (ArgumentException) { }
+            catch (InvalidOperationException) { }
+            return null;
+        }
+
+        private static string FindAgyPlanet(ArrayList planets, string login)
+        {
+            if (string.IsNullOrWhiteSpace(login)) return null;
+            foreach (var item in planets)
+            {
+                var p = item as Dictionary<string, object>;
+                if (GetStr(p, "provider", "") != "antigravity" || !p.ContainsKey("accounts")) continue;
+                var accounts = p["accounts"] as ArrayList;
+                if (accounts == null) continue;
+                foreach (var account in accounts)
+                {
+                    string email = GetStr(account as Dictionary<string, object>, "fullName", "").Trim();
+                    if (string.Equals(email, login.Trim(), StringComparison.OrdinalIgnoreCase))
+                        return GetStr(p, "id", null);
+                }
+            }
+            return null;
+        }
+
+        private void FollowForeground()
+        {
+            if (!_state.FollowApp || _writingFocus || _summary == null || DateTime.UtcNow < _retryAfter) return;
+            var planets = CurrentPlanets();
+            if (planets == null) return;
+            string provider = ForegroundProvider();
+            if (provider == null) return;
+            string current = CurrentFocusTarget(), best = null;
+            if (provider == "antigravity")
+            {
+                best = FindAgyPlanet(planets, ReadAgyLogin());
+                if (best != null && best != current) SetFocusProviderAsync(best, true);
+                return;
+            }
+            int score = -1;
+            foreach (var item in planets)
+            {
+                var p = item as Dictionary<string, object>;
+                if (p == null || GetStr(p, "provider", "") != provider) continue;
+                string id = GetStr(p, "id", "");
+                bool active = p.ContainsKey("isActiveNow") && object.Equals(true, p["isActiveNow"]);
+                int rank = (active ? 2 : 0) + (id == current ? 1 : 0);
+                if (id.Length > 0 && rank > score) { best = id; score = rank; }
+            }
+            if (best != null && best != current) SetFocusProviderAsync(best, true);
+        }
+
+        private async void SetFocusProviderAsync(string focus, bool automatic = false)
+        {
+            if (!automatic && _state.FollowApp) ToggleFollow();
+            _overrideMood = "live";
+            _pendingFocus = focus;
+            if (_writingFocus) return;
+            _writingFocus = true;
+            try
+            {
+                while (_pendingFocus != null)
+                {
+                    string body = _json.Serialize(new { pet = new { focusProvider = _pendingFocus } });
+                    _pendingFocus = null;
+                    try
+                    {
+                        using (var wc = new WebClient { Encoding = Encoding.UTF8 })
+                        {
+                            wc.Headers[HttpRequestHeader.ContentType] = "application/json";
+                            await wc.UploadStringTaskAsync(new Uri(_serverUrl + "/api/config"), "PUT", body);
+                        }
+                    }
+                    catch (WebException) { }
+                }
+            }
+            finally
+            {
+                _writingFocus = false;
+                _retryAfter = DateTime.UtcNow.AddSeconds(2);
+                FetchSummaryAsync();
+            }
         }
 
         private void SyncAgyAccountAsync(string id)
@@ -3386,10 +3516,11 @@ namespace TokenPetApp
                 Tuple.Create("65%", "65")
             }, ((int)Math.Round(st.Opacity * 100)).ToString(), v => { _owner.MenuSetOpacity(double.Parse(v) / 100.0); RebuildContent(); }));
 
+            _body.Children.Add(MakeAppleToggleRow("自动跟随前台应用", st.FollowApp, () => { _owner.ToggleFollow(); RebuildContent(); }));
             AddSectionLabel("关注星体（太阳 / 账号行星）", 8);
             _body.Children.Add(MakeSegmented(new[]
             {
-                Tuple.Create("自动", "auto"),
+                Tuple.Create("按活跃度", "auto"),
                 Tuple.Create("☀ 全部", "all")
             }, _focusCur, v => { _focusCur = v; _owner.MenuSetFocus(v); RebuildContent(); }));
             if (_planetOpts.Count > 0)
